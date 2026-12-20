@@ -285,9 +285,9 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	g := box(shared)
 	signer := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	did := base64.RawURLEncoding.EncodeToString([]byte{1, 2, 3, 4, 5, 6})
-	cn := "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"123"))) + "." + did + ".1"
+	cn := "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"123"))) + "." + did + ".01.1"
 	if index == 1 && !s.restored {
-		cn = "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"456"))) + "." + did + ".1"
+		cn = "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"456"))) + "." + did + ".01.1"
 	}
 	leaf := s.issue(pkix.Name{CommonName: cn}, &signer.PublicKey)
 	sig := must(ecdsa.SignASN1(rand.Reader, signer, digest(append(pub, client...))))

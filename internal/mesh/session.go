@@ -148,7 +148,7 @@ func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
 		return "", reason("peer_record")
 	}
 	cred := Message(plain)
-	key, did, e := i.verify(cred.Get(1), "1")
+	key, did, e := i.verify(cred.Get(1), "")
 	if e != nil {
 		return "", e
 	}

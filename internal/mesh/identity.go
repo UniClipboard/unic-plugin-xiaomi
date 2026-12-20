@@ -86,7 +86,21 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 	}
 	p := strings.Split(c.Subject.CommonName, ".")
 	key, ok := c.PublicKey.(*ecdsa.PublicKey)
-	if !ok || key.Curve != elliptic.P256() || len(p) < 4 || short(p[2]) == "" || strings.Join(p[:4], ".") != subject(i.User, p[2], kind) {
+	if !ok || key.Curve != elliptic.P256() {
+		return nil, "", reason("peer_curve")
+	}
+	if len(p) < 4 || p[0] != "lyra" || p[3] == "" {
+		return nil, "", reason("subject")
+	}
+	if short(p[2]) == "" {
+		return nil, "", reason("subject_device")
+	}
+	// The phone type comes from the matched advert. The certificate
+	// platform suffix varies by firmware and is outside the account digest.
+	if kind == "" {
+		kind = p[3]
+	}
+	if strings.Join(p[:4], ".") != subject(i.User, p[2], kind) {
 		return nil, "", reason("subject")
 	}
 	return key, p[2], nil
