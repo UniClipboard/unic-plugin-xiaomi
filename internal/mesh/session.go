@@ -212,7 +212,15 @@ func (s *Session) open(i *Identity, p Phone) error {
 		return reason("offer_send")
 	}
 	ack, e := s.read()
-	if e != nil || ack.Value(1) != 5 || ack.Get(6).Value(2) != 16 {
+	// The responder can advertise multiple trust modes. Proceed only
+	// with AccountPair, regardless of other bits in the response.
+	if e != nil {
+		return reason("offer_read")
+	}
+	if ack.Value(1) != 5 {
+		return reason("offer_category")
+	}
+	if ack.Get(6).Value(2)&16 == 0 {
 		return reason("offer_reply")
 	}
 	did, e := s.authenticate(i, p)

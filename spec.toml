@@ -1,6 +1,6 @@
 manifest_version = 1
 id = "unic.xiaomi"
-version = "0.1.7"
+version = "0.1.8"
 icon = "devices"
 api_version = 1
 kind = "go"
