@@ -17,3 +17,51 @@ management = [{ id = "login", label = "小米手机扫码登录" }]
 
 [i18n.zh]
 summary = "仅与一台 HyperOS 手机同步短文本和 PNG 或 JPEG 图片。不支持文件和文件夹同步。"
+
+[[artifacts]]
+goos = "darwin"
+goarch = "amd64"
+release = "v0.1.30"
+asset = "unic-plugin-xiaomi_darwin_amd64.tar.gz"
+executable = "unic-plugin-xiaomi"
+sha256 = "a746fd0b164ace3e2aab5d9490088ce7768a9bb645a1bbe15540da301a719d2c"
+
+[[artifacts]]
+goos = "darwin"
+goarch = "arm64"
+release = "v0.1.30"
+asset = "unic-plugin-xiaomi_darwin_arm64.tar.gz"
+executable = "unic-plugin-xiaomi"
+sha256 = "7f9691f42cebf3f287b9d556b7e2664c9b1d9c57a3f4796523ed910d2808bb02"
+
+[[artifacts]]
+goos = "linux"
+goarch = "amd64"
+release = "v0.1.30"
+asset = "unic-plugin-xiaomi_linux_amd64.tar.gz"
+executable = "unic-plugin-xiaomi"
+sha256 = "22da8764645c5e2c15a071b35ca8d2a5c3e87bdc8121d76b0a7bf3c70cea137b"
+
+[[artifacts]]
+goos = "linux"
+goarch = "arm64"
+release = "v0.1.30"
+asset = "unic-plugin-xiaomi_linux_arm64.tar.gz"
+executable = "unic-plugin-xiaomi"
+sha256 = "33f96942ed93310ad582a152b1b76dc30e7602d7e77c0079af55fe3fe88306a4"
+
+[[artifacts]]
+goos = "windows"
+goarch = "amd64"
+release = "v0.1.30"
+asset = "unic-plugin-xiaomi_windows_amd64.tar.gz"
+executable = "unic-plugin-xiaomi.exe"
+sha256 = "cd134b6683b7b3006b40e5e01322c4c8ffe6ef0fb9ec22180f264750390992ba"
+
+[[artifacts]]
+goos = "windows"
+goarch = "arm64"
+release = "v0.1.30"
+asset = "unic-plugin-xiaomi_windows_arm64.tar.gz"
+executable = "unic-plugin-xiaomi.exe"
+sha256 = "abd32b0e845e6655e8f018ef4729b73b9c446328d87cade8ab5ee6949607701d"
