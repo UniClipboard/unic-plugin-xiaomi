@@ -12,6 +12,7 @@ import (
 // Keep KCP in message mode. UDPSession.Write splits a large envelope into
 // independent messages, while Lyra expects descending fragment numbers.
 type Link struct {
+	peer   *net.UDPAddr
 	socket *net.UDPConn
 	k      *kcp.KCP
 	err    error
@@ -24,17 +25,24 @@ func Dial(ctx context.Context, p Phone) (*Link, error) {
 	if e != nil {
 		return nil, invalid
 	}
-	l := &Link{socket: socket, done: make(chan struct{})}
+	return link(ctx, socket, nil), nil
+}
+func link(ctx context.Context, socket *net.UDPConn, peer *net.UDPAddr) *Link {
+	l := &Link{socket: socket, peer: peer, done: make(chan struct{})}
 	l.stop = context.AfterFunc(ctx, func() { socket.Close(); close(l.done) })
 	l.k = kcp.NewKCP(0x12345678, func(buf []byte, n int) {
 		if l.err == nil {
-			_, l.err = socket.Write(buf[:n])
+			if l.peer != nil {
+				_, l.err = socket.WriteToUDP(buf[:n], l.peer)
+			} else {
+				_, l.err = socket.Write(buf[:n])
+			}
 		}
 	})
 	l.k.SetMtu(1400)
 	l.k.NoDelay(1, 10, 2, 1)
 	l.k.WndSize(64, 64)
-	return l, nil
+	return l
 }
 
 func (l *Link) Close() {
@@ -61,7 +69,7 @@ func (l *Link) next(deadline time.Time) (Message, error) {
 	return b, e
 }
 func (l *Link) raw(deadline time.Time) (Message, error) {
-	var datagram [4096]byte
+
 	for time.Now().Before(deadline) {
 		l.k.Update()
 		if l.err != nil {
@@ -77,16 +85,8 @@ func (l *Link) raw(deadline time.Time) (Message, error) {
 			}
 			return b, nil
 		}
-		l.socket.SetReadDeadline(minTime(deadline, time.Now().Add(50*time.Millisecond)))
-		n, e := l.socket.Read(datagram[:])
-		if e != nil {
-			if ne, ok := e.(net.Error); ok && ne.Timeout() {
-				continue
-			}
-			return nil, invalid
-		}
-		if l.k.Input(datagram[:n], kcp.IKCP_PACKET_REGULAR, true) != 0 {
-			return nil, invalid
+		if e := l.input(deadline); e != nil {
+			return nil, e
 		}
 	}
 	return nil, nil
@@ -107,4 +107,27 @@ func (l *Link) keepalive(echo uint64) error {
 		counter = counter.Num(2, 2).Num(3, echo)
 	}
 	return l.send(Frame(9, Message{}.Data(2, Message{}.Data(2, Message{}.Num(2, 4).Data(6, counter)))))
+}
+
+func (l *Link) input(deadline time.Time) error {
+	var datagram [4096]byte
+	l.k.Update()
+	l.socket.SetReadDeadline(minTime(deadline, time.Now().Add(10*time.Millisecond)))
+	n, addr, e := l.socket.ReadFromUDP(datagram[:])
+	if e != nil {
+		if ne, ok := e.(net.Error); ok && ne.Timeout() {
+			return nil
+		}
+		return invalid
+	}
+	if l.peer != nil {
+		if !addr.IP.Equal(l.peer.IP) || l.peer.Port != 0 && addr.Port != l.peer.Port {
+			return nil
+		}
+		l.peer = addr
+	}
+	if l.k.Input(datagram[:n], kcp.IKCP_PACKET_REGULAR, true) != 0 {
+		return invalid
+	}
+	return l.err
 }

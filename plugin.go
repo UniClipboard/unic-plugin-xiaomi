@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.24"
+	Version = "0.1.25"
 )
 const mime = "text/plain"
 
@@ -308,8 +308,16 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 		}
 		b, e := s.Poll(i)
 		if s.Offer != nil {
-			status.Set("connected service_offer")
-			s.Offer = nil
+			allowed := func() bool {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return !p.closed && p.pending == nil && ctx.Err() == nil
+			}
+			if e == nil && p.channel(ctx, "") == id {
+				if err := s.Serve(ctx, i, allowed, status); err != nil {
+					status.Fail(err)
+				}
+			}
 		}
 		if e != nil {
 			return

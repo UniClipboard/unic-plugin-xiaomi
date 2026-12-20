@@ -21,7 +21,9 @@ import (
 const serviceName = "00150323"
 
 type Session struct {
-	Offer Message
+	Offer     Message
+	local     uint64
+	published *publication
 	*Link
 	phone                Phone
 	Image                *ImageOffer
@@ -85,7 +87,7 @@ func (s *Session) read() (Message, error) {
 			continue
 		}
 		a := b[4:].Get(2).Get(1)
-		if a.Value(3) != s.tx || a.Value(2) != 1 || a.Value(1) == 0 || a.Value(1) > 255 || s.peer != 0 && s.peer != a.Value(1) {
+		if a.Value(3) != s.tx || a.Value(2) != max(s.local, 1) || a.Value(1) == 0 || a.Value(1) > 255 || s.peer != 0 && s.peer != a.Value(1) {
 			continue
 		}
 		s.peer = a.Value(1)
@@ -100,7 +102,7 @@ func (s *Session) read() (Message, error) {
 }
 
 func (s *Session) announce(payload Message) error {
-	b := Message{}.Num(1, 1)
+	b := Message{}.Num(1, max(s.local, 1))
 	if s.peer != 0 {
 		b = b.Num(2, s.peer)
 	}
@@ -112,9 +114,12 @@ func (s *Session) announce(payload Message) error {
 	return s.send(Frame(17, Message{}.Data(2, Message{}.Data(1, b.Data(5, payload)))))
 }
 
-func (s *Session) pair(frame Message) (Message, error) {
+func pairRecord(frame Message) Message {
 	auth := Message{}.Num(1, 2).Num(2, 4).Data(6, frame)
-	if s.announce(Message{}.Num(1, 6).Data(7, Message{}.Num(1, 4).Data(2, auth))) != nil {
+	return Message{}.Num(1, 6).Data(7, Message{}.Num(1, 4).Data(2, auth))
+}
+func (s *Session) pair(frame Message) (Message, error) {
+	if s.announce(pairRecord(frame)) != nil {
 		return nil, invalid
 	}
 	reply, e := s.read()
@@ -173,12 +178,10 @@ func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
 	if e != nil {
 		return "", reason("server_finished")
 	}
-	salt, _ := hex.DecodeString("329bfc53393655d75ab08398ca9191effaa337f2e0beb573b1f9a3d015576480")
-	sessionKey, e := hkdf.Key(sha256.New, secret, salt, string(append(nonce, info.Get(2)...)), 32)
+	s.box, e = recordKey(secret, nonce, info.Get(2))
 	if e != nil {
-		return "", reason("session_key")
+		return "", e
 	}
-	s.box = gcm(sessionKey)
 	proof, e := s.box.Open(nil, nil, finished.Get(5).Get(1), nil)
 	if e != nil || subtle.ConstantTimeCompare(proof, append(secret, point...)) != 1 {
 		return "", reason("finished_proof")
@@ -286,6 +289,9 @@ func (s *Session) Send(b []byte) error {
 }
 
 func (s *Session) Poll(i *Identity) ([]byte, error) {
+	if s.published != nil && time.Now().After(s.published.until) {
+		s.published = nil
+	}
 	if time.Since(s.last) > 45*time.Second {
 		return nil, invalid
 	}
@@ -335,6 +341,9 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 			return nil, s.write(reply)
 		}
 		b, offer := parseClip(plain)
+		if b != nil || offer != nil {
+			s.published = nil
+		}
 		s.Image = offer
 		return b, nil
 	}
@@ -342,6 +351,7 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 }
 
 func (s *Session) Publish(data []byte, kind string) error {
+	s.published = nil
 	if kind == "text/plain" {
 		return s.Send(data)
 	}
@@ -350,6 +360,16 @@ func (s *Session) Publish(data []byte, kind string) error {
 	if kind == "image/jpeg" {
 		code, name = 155, "Clipboard.jpg"
 	}
+	s.published = &publication{data, kind, name, s.seq, time.Now().Add(2 * time.Minute)}
 	t := append(Message{0, 2, 32 | s.seq&15, s.seq << 1, code, byte(len(name))}, name...)
 	return s.write(Message{1}.Num(1, 4).Data(8, Message{}.Data(1, t)))
+}
+
+func recordKey(secret, client, server []byte) (cipher.AEAD, error) {
+	salt, _ := hex.DecodeString("329bfc53393655d75ab08398ca9191effaa337f2e0beb573b1f9a3d015576480")
+	key, e := hkdf.Key(sha256.New, secret, salt, string(append(client[:len(client):len(client)], server...)), 32)
+	if e != nil {
+		return nil, invalid
+	}
+	return gcm(key), nil
 }
