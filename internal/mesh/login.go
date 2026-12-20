@@ -15,19 +15,16 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/skip2/go-qrcode"
 )
 
 const passport = "https://account.xiaomi.com"
 const service = "/pass/serviceLogin?sid=miconnect&_json=true"
 const path = "/appgateway/miot/miconnect_server/MiconnectService/common/"
-const QR = "login.png"
 
 type cloud struct {
 	status      *Status
@@ -111,7 +108,7 @@ func accountURL(s string) bool {
 // Passport mandates SHA-1 for these two legacy request fields.
 func passportDigest(s string) string { h := sha1.Sum([]byte(s)); return b64.EncodeToString(h[:]) }
 
-func (c *cloud) login(ctx context.Context) (string, error) {
+func (c *cloud) login(ctx context.Context, display func(string) error) (string, error) {
 	c.status.Set("qr_init")
 	init, _, e := c.get(ctx, passport+service, nil)
 	if e != nil {
@@ -129,15 +126,11 @@ func (c *cloud) login(ctx context.Context) (string, error) {
 	if session.Code == nil || *session.Code != 0 || !accountURL(session.LoginURL) || !accountURL(session.LP) {
 		return "", invalid
 	}
-	c.status.Set("qr_write")
-	png, e := qrcode.Encode(session.LoginURL, qrcode.Medium, 384)
-	if e != nil || privateFile(QR, png) != nil {
-		return "", invalid
-	}
-	defer os.Remove(QR)
 	c.status.Set("waiting_for_scan")
+	if err := display(session.LoginURL); err != nil {
+		return "", err
+	}
 	a, _, e := c.get(ctx, session.LP, nil)
-	os.Remove(QR)
 	c.status.Set("qr_confirm")
 	if e != nil {
 		return "", e
@@ -237,7 +230,7 @@ func (c *cloud) cert(ctx context.Context, method string, payload any) ([]byte, e
 	return []byte(result.Result.Cert), nil
 }
 
-func Enroll(ctx context.Context, status *Status) (identity *Identity, err error) {
+func Enroll(ctx context.Context, status *Status, display func(string) error) (identity *Identity, err error) {
 	defer func() {
 		if err != nil {
 			status.Fail(err)
@@ -246,7 +239,7 @@ func Enroll(ctx context.Context, status *Status) (identity *Identity, err error)
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	c := cloud{status: status, client: http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	user, e := c.login(ctx)
+	user, e := c.login(ctx, display)
 	if e != nil {
 		return nil, e
 	}
@@ -277,10 +270,6 @@ func Enroll(ctx context.Context, status *Status) (identity *Identity, err error)
 	status.Set("identity_verify")
 	if e = i.validate(); e != nil {
 		return nil, e
-	}
-	status.Set("identity_save")
-	if i.save() != nil {
-		return nil, reason("write")
 	}
 	return i, nil
 }

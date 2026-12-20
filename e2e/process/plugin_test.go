@@ -2,6 +2,7 @@ package process
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -51,7 +52,7 @@ func startWithFailure(t *testing.T, ctx context.Context, dir, failure string) *e
 	}
 	sum := sha256.Sum256(b)
 	spec := xiaomi.New().Spec()
-	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Config: plugin.Config{"login": true}, Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir, "SIM_FAILURE=" + failure}}}}})
+	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir, "SIM_FAILURE=" + failure}}}}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -140,6 +141,7 @@ func runHyperOS(t *testing.T, mode string) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	exerciseLogin(t, ctx, eng, dir, false)
 	await(t, dir, "rejected-foreign")
 	await(t, dir, "ready")
 	awaitStatus(t, dir, "connected")
@@ -218,7 +220,11 @@ func TestLoginDiagnostics(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			dir := must(filepath.EvalSymlinks(t.TempDir()))
-			startWithFailure(t, t.Context(), dir, mode)
+			eng := startWithFailure(t, t.Context(), dir, mode)
+			if _, err := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
+				t.Fatal(err)
+			}
+			exerciseLogin(t, t.Context(), eng, dir, false)
 			awaitStatus(t, dir, want)
 			if _, e := os.Stat(filepath.Join(dir, "plugin-data", xiaomi.ID, "login.png")); !os.IsNotExist(e) {
 				t.Fatal("QR retained")
@@ -233,6 +239,7 @@ func TestLegacyIssuer(t *testing.T) {
 	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
 		t.Fatal(e)
 	}
+	exerciseLogin(t, t.Context(), eng, dir, false)
 	awaitStatus(t, dir, "connected")
 }
 func TestDiscoveryAccount(t *testing.T) {
@@ -241,5 +248,138 @@ func TestDiscoveryAccount(t *testing.T) {
 	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
 		t.Fatal(e)
 	}
+	exerciseLogin(t, t.Context(), eng, dir, false)
 	awaitStatus(t, dir, "discovering account_mismatch")
+}
+
+// Exercise the same command sequence as Desktop, including a lost challenge,
+// rejected authorization, late certificate, failed local commit and retry.
+func TestSettingsLogin(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	eng := startWithFailure(t, ctx, dir, "settings")
+	awaitStatus(t, dir, "signed_out")
+	if _, err := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
+		t.Fatal(err)
+	}
+	exerciseLogin(t, ctx, eng, dir, true)
+}
+
+func exerciseLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string, full bool) {
+	t.Helper()
+	cmd := api.ManagementCommand{Instance: xiaomi.ID, Authorization: rand.Text() + rand.Text(), Profile: "instance-display-wait-v1"}
+	call := func(method string) api.ManagementSnapshot {
+		t.Helper()
+		cmd.Method = method
+		cmd.Request = rand.Text()
+		out, err := eng.ManagePlugin(ctx, cmd)
+		if err != nil || method != "reveal" && (out.QR != "" || out.Text != "") {
+			t.Fatal("management call failed or disclosed challenge", method)
+		}
+		return out
+	}
+	desc := call("describe")
+	if len(desc.Available) != 1 || desc.Available[0] != "login" {
+		t.Fatal("login missing")
+	}
+	cmd.Subject = desc.Subject
+	wait := func() api.ManagementSnapshot {
+		t.Helper()
+		for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
+			out := call("read")
+			if out.Kind != "wait" {
+				return out
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("management timeout")
+		return api.ManagementSnapshot{}
+	}
+	root := filepath.Join(dir, "plugin-data", xiaomi.ID)
+	identity := filepath.Join(root, "identity.json")
+	start := func() {
+		t.Helper()
+		if _, err := os.Stat(identity); !os.IsNotExist(err) {
+			t.Fatal("premature identity")
+		}
+		cmd.ManagementRequest = plugin.ManagementRequest{Operation: "login"}
+		before := time.Now()
+		cmd.Run = call("start").Run
+		out := wait()
+		cmd.Revision, cmd.Step = out.Revision, out.Step
+		if out.Kind != "display" || out.Expires <= time.Now().UnixMilli() || call("reveal").QR != "https://account.xiaomi.com/synthetic" {
+			t.Fatal("challenge missing")
+		}
+		if _, err := eng.ManagePlugin(ctx, cmd); err == nil {
+			t.Fatal("second reveal")
+		}
+		if _, err := os.Stat(filepath.Join(root, "login.png")); !os.IsNotExist(err) {
+			t.Fatal("file challenge")
+		}
+		t.Log("start to reveal", time.Since(before))
+		cmd.Acknowledge = true
+	}
+	if !full {
+		start()
+		call("submit")
+		wait()
+		return
+	}
+	if os.Getenv("XIAOMI_E2E_EXPIRY") == "1" {
+		start()
+		time.Sleep(time.Until(time.UnixMilli(call("read").Expires)) + 200*time.Millisecond)
+		if call("read").Status != "interrupted" {
+			t.Fatal("expired challenge still active")
+		}
+		cmd.Method, cmd.Request = "submit", rand.Text()
+		if _, err := eng.ManagePlugin(ctx, cmd); err == nil {
+			t.Fatal("expired submit")
+		}
+		t.Log("expired challenge rejected")
+	}
+	start()
+	stale := cmd
+	if call("cancel").Status != "cancelled" {
+		t.Fatal("cancel")
+	}
+	start()
+	stale.Method, stale.Request = "submit", rand.Text()
+	if _, err := eng.ManagePlugin(ctx, stale); err == nil {
+		t.Fatal("stale submit")
+	}
+	call("submit")
+	if wait().Status != "failed" {
+		t.Fatal("rejection")
+	}
+	start()
+	call("submit")
+	await(t, dir, "pending")
+	if call("cancel").Status != "cancelled" {
+		t.Fatal("late cancel")
+	}
+	await(t, dir, "late")
+	start()
+	if err := os.Mkdir(identity, 0700); err != nil {
+		t.Fatal(err)
+	}
+	call("submit")
+	if wait().Status != "failed" {
+		t.Fatal("save failure")
+	}
+	if err := os.Remove(identity); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	call("submit")
+	if wait().Status != "succeeded" {
+		t.Fatal("retry")
+	}
+	if info, err := os.Stat(identity); err != nil || info.Mode().Perm()&0077 != 0 {
+		t.Fatal("private identity missing")
+	}
+	awaitStatus(t, dir, "connected")
+	if len(call("describe").Available) != 0 {
+		t.Fatal("unexpected replacement login")
+	}
 }

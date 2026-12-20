@@ -65,6 +65,7 @@ func mark(name string) {
 type simulator struct {
 	ca       *x509.Certificate
 	key      *ecdsa.PrivateKey
+	polls    int
 	count    int
 	restored bool
 }
@@ -152,7 +153,12 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/longPolling/loginUrl":
 		data = `{"code":0,"loginUrl":"https://account.xiaomi.com/synthetic","lp":"https://c3.lp.account.xiaomi.com/poll"}`
 	case "/poll":
-		check(bytes.HasPrefix(must(os.ReadFile(mesh.QR)), []byte{137, 80, 78, 71}))
+		_, err := os.Stat("login.png")
+		check(os.IsNotExist(err))
+		s.polls++
+		if failure == "settings" && s.polls == 1 {
+			failure = "poll"
+		}
 		data = `{"code":0,"userId":"123","cUserId":"fixture","passToken":"synthetic"}`
 		if failure == "poll" {
 			data = `{"code":1,"description":"never-emit-this"}`
@@ -179,6 +185,12 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 			check(csr.CheckSignature() == nil)
 			if failure == "cert" {
 				csr.Subject.CommonName = "never-emit-this"
+			}
+			if failure == "settings" && s.polls == 2 {
+				mark("pending")
+				<-r.Context().Done()
+				// Deliver a valid response after cancellation.
+				mark("late")
 			}
 			if failure == "save" {
 				check(os.Mkdir("identity.json", 0700) == nil)

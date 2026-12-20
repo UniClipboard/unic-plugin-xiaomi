@@ -1,10 +1,7 @@
-.PHONY: schema test e2e verify build package clean
+.PHONY: test e2e verify build package clean
 
 BINARY ?= unic-plugin-xiaomi
 PKG ?= ./cmd/$(BINARY)
-
-schema:
-	GOWORK=off go generate ./...
 
 test:
 	GOWORK=off go test -race ./...
