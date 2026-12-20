@@ -11,9 +11,11 @@ daemon. Other firmware and platforms may behave differently. Run the
 
 ## Setup for an authorized device
 
-1. Use a UniClipboard host with external channels, default channel registration,
-   channel resolution and MIME authorization. Build from a reviewed revision
-   with Go 1.27.4 or later.
+1. Upgrade Desktop and the service to a build containing
+   [UniClipboard #3403](https://github.com/UniClipboard/UniClipboard/pull/3403)
+   before installing plugin 0.1.30. Its RPC handshake requires the management
+   digest. Older hosts must stay on plugin 0.1.29 (revision `f221a4b82`).
+   Build a reviewed revision with Go 1.27.4 or later.
 
    ```sh
    unic plugin install https://github.com/UniClipboard/unic-plugin-xiaomi --ref REVISION --build
@@ -21,23 +23,26 @@ daemon. Other firmware and platforms may behave differently. Run the
 
 2. Enable interconnect on one phone. Use the same trusted IPv4 LAN. Only one
    matching phone should advertise during the first connection.
-3. Save `{"values":{"login":true}}` as SETTINGS.json. The default is false.
+3. In Desktop, open **Plugins → Xiaomi HyperOS**. Leave headless sign-in off.
+   Enable the plugin and restart the service if requested. Check that the
+   HyperOS channel is enabled. An existing valid identity connects automatically.
+4. If signed out, select **Xiaomi QR sign-in**. Keep the code private.
+   Scan it with Xiaomi Account, approve on the phone and select **Continue**.
+   Use **Refresh** to replace the challenge or **Close** to cancel. Each attempt
+   lasts up to two minutes. After failure or expiry, start sign-in again.
+   Desktop displays the code in memory. Never copy or capture a real code.
+5. Completion means the plugin verified and saved the identity. Discovery
+   starts automatically. Check [connection status](docs/troubleshooting.md#sign-in-and-connection-status)
+   separately. Protect `plugin-data/unic.xiaomi/identity.json` as a credential.
+   It contains a private key, certificates, account ID, computer identity and,
+   after pairing, the authenticated phone ID. Sign-in tokens stay in memory.
+   Changing settings can revoke channel authorization.
 
-   ```sh
-   unic plugin settings save unic.xiaomi SETTINGS.json
-   unic plugin enable unic.xiaomi
-   ```
-
-4. Restart the service if needed. Open `plugin-data/unic.xiaomi/login.png`
-   under the service data directory. Keep the image private. Scan it with
-   Xiaomi's account scanner and approve the sign-in on the phone. The plugin
-   removes the image after polling. It stores the new private key, certificates,
-   account ID, computer identity and authenticated phone ID in `identity.json`.
-   Protect that file as a credential. The plugin keeps sign-in tokens in memory.
-   Check `status.txt` beside the image for the last [sign-in or connection stage](docs/troubleshooting.md#sign-in-and-connection-status).
-5. Keep the configuration unchanged. A valid identity is restored automatically.
-   A configuration change revokes the host's previous channel authorization.
-   Disable the HyperOS channel to stop transfers.
+For a headless service only, save `{"values":{"login":true}}` with
+`unic plugin settings save unic.xiaomi SETTINGS.json` before running
+`unic plugin enable unic.xiaomi`. Restart if required. With no saved identity,
+this explicit mode writes a private `plugin-data/unic.xiaomi/login.png`
+until polling ends. Scan and approve on the phone. Keep the image private.
 
 For a phone image, choose **Copy to clipboard** in Gallery or **Copy image**
 in the browser. Paste on the desktop in an editor that accepts images.

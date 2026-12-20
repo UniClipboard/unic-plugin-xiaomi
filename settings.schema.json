@@ -5,7 +5,7 @@
   "properties": {
     "login": {
       "type": "boolean",
-      "title": "Start Xiaomi QR login if no identity exists",
+      "title": "Headless sign-in only: write login.png on startup if signed out",
       "default": false
     }
   },

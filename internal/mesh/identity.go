@@ -196,6 +196,15 @@ func privateFile(name string, data []byte) error {
 	return os.Rename(f.Name(), name)
 }
 
+func (i *Identity) Save(status *Status) error {
+	status.Set("identity_save")
+	if i.save() != nil {
+		status.Fail(reason("write"))
+		return reason("write")
+	}
+	return nil
+}
+
 func (i *Identity) save() error {
 	b, e := json.Marshal(i)
 	if e != nil {

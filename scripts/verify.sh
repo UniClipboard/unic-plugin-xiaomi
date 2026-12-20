@@ -7,6 +7,7 @@ go vet ./...
 python3 - <<'PY'
 import hashlib, pathlib, tomllib
 spec = tomllib.loads(pathlib.Path('spec.toml').read_text())
+assert spec['management'] == [{'id': 'login', 'label': 'Xiaomi QR sign-in'}]
 assert spec['settings_sha256'] == hashlib.sha256(pathlib.Path('settings.schema.json').read_bytes()).hexdigest()
 assert spec['capabilities'] == ['sync_backend', 'original_receive:image/jpeg', 'original_send:image/jpeg'] and spec['external_channels']
 assert spec["image_files_as_images"] is True

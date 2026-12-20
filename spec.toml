@@ -1,6 +1,6 @@
 manifest_version = 1
 id = "unic.xiaomi"
-version = "0.1.29"
+version = "0.1.30"
 icon = "devices"
 api_version = 1
 kind = "go"
@@ -12,6 +12,7 @@ transport_kind = "object_store"
 external_channels = true
 default_channel = "HyperOS"
 settings_schema = "settings.schema.json"
-settings_sha256 = "c325e4680bab4461d0748d6c5abdeecc91cefc2afdd1e8dff19c82d5d38b5a13"
+settings_sha256 = "b1f54be73e6956d7f49d652ce4ded8601acb27cbedfded35656842f4278434d4"
 name = "Xiaomi HyperOS"
 summary = "Exchange short text and receive PNG or JPEG images from one HyperOS phone."
+management = [{ id = "login", label = "Xiaomi QR sign-in" }]

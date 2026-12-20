@@ -1,7 +1,12 @@
 # Troubleshooting
 
-- Missing QR image. Enable login and start the plugin. An existing identity
-  suppresses login. Restart after an expired scan. Keep the image private.
+- Missing sign-in button. Check the host revision, enable the plugin and
+  apply any pending restart. Leave headless sign-in off for Desktop.
+- Sign-in unavailable. Check for an existing identity or an active headless
+  login. Desktop lists declared operations even when enrollment is unavailable.
+  For a failed or expired attempt, open sign-in again. Keep the code private.
+- Missing headless QR file. Only explicit headless sign-in creates a file.
+  Restart the service to replace an expired file challenge.
 - Invalid identity. Stop the plugin before inspecting permissions. A corrupt
   or expired certificate stops the worker. To enroll again, secure the old
   private state outside the instance directory and start with no identity file.
@@ -17,12 +22,14 @@
 
 ## Sign-in and connection status
 
-Read `status.txt` in the plugin data directory after scanning. Background
-work runs outside the host notification RPC. No desktop popup is expected.
+Read `status.txt` in the plugin data directory after scanning. Desktop
+reports enrollment completion separately from the Mesh connection.
 The file records the last transition, so check that the plugin is running.
 It contains local stage and reason codes only, including HTTP status numbers.
 
-- `waiting_for_scan` means the QR image is ready.
+- `signed_out` means the plugin is waiting for a settings action.
+- `waiting_for_scan` means a challenge is ready.
+- `failed channel unavailable` means the host did not authorize the channel.
 - `failed <stage> <reason>` identifies the last failure. A phone approval
   still requires service login, token exchange, certificate issuance,
   identity verification and local storage. Record the status before restart.

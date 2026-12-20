@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.29"
+	Version = "0.1.30"
 )
 const mime = "text/plain"
 
@@ -43,10 +43,16 @@ type Plugin struct {
 	Discover func(context.Context, *mesh.Identity) (mesh.Phone, error)
 	recv     receiver
 	login    bool
+	authMu   sync.Mutex
+	active   *attempt
+	lifetime context.Context
+	requests chan *attempt
+	canLogin bool
 
 	cancel  context.CancelFunc
 	done    chan struct{}
 	mu      sync.Mutex
+	ready   bool
 	pending *job
 	closed  bool
 	recent  [32]fingerprint
@@ -62,7 +68,13 @@ type fingerprint struct {
 func New() *Plugin { return &Plugin{Discover: mesh.Discover} }
 
 func (*Plugin) Spec() plugin.Spec {
-	return plugin.Spec{ID: ID, Version: Version, APIVersion: 1, Capabilities: []string{plugin.CapSyncBackend, plugin.CapOriginalReceive + "image/jpeg", plugin.CapOriginalSend + "image/jpeg"}, TransportKind: plugin.TransportObjectStore, ExternalChannels: true, SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema))}
+	return plugin.Spec{
+		ID: ID, Version: Version, APIVersion: 1,
+		Management:    []plugin.ManagementOperation{{ID: "login", Label: "Xiaomi QR sign-in"}},
+		Capabilities:  []string{plugin.CapSyncBackend, plugin.CapOriginalReceive + "image/jpeg", plugin.CapOriginalSend + "image/jpeg"},
+		TransportKind: plugin.TransportObjectStore, ExternalChannels: true,
+		SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema)),
+	}
 }
 
 func (p *Plugin) SetReceiver(r plugin.Receiver) { p.recv, _ = r.(receiver) }
@@ -85,6 +97,8 @@ func (p *Plugin) Start(context.Context) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
+	p.lifetime = ctx
+	p.requests = make(chan *attempt, 1)
 	p.done = make(chan struct{})
 	go func() { defer close(p.done); defer p.finish(); p.run(ctx) }()
 	return nil
@@ -186,7 +200,7 @@ func (p *Plugin) Submit(ctx context.Context, v plugin.SyncView, h plugin.SyncHos
 		return true, nil
 	}
 	p.mu.Lock()
-	if p.closed || ctx.Err() != nil {
+	if p.closed || !p.ready || ctx.Err() != nil {
 		p.mu.Unlock()
 		h.Report(id, plugin.SyncFailed, nil)
 		return true, nil
@@ -214,18 +228,27 @@ func (p *Plugin) run(ctx context.Context) {
 	status.Set("identity_restore")
 	i, e := mesh.Restore()
 	if errors.Is(e, os.ErrNotExist) {
-		if !p.login {
-			status.Set("login_disabled")
-			return
+		if p.login {
+			i, e = mesh.Enroll(ctx, &status, nil)
+			if e == nil {
+				e = i.Save(&status)
+			}
+		} else {
+			status.Set("signed_out")
 		}
-		i, e = mesh.Enroll(ctx, &status)
 		if e != nil {
-			return
+			i = p.awaitLogin(ctx, &status)
+			if i == nil {
+				return
+			}
 		}
 	} else if e != nil {
 		status.Set("failed identity_restore invalid_or_unreadable")
 		return
 	}
+	p.mu.Lock()
+	p.ready = true
+	p.mu.Unlock()
 	defer status.Set("stopped")
 	delay := time.Second
 	for ctx.Err() == nil {
