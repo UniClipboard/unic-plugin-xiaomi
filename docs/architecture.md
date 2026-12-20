@@ -21,7 +21,7 @@ separate consent.
 ## Receiving a phone image
 
 A static clipboard topic can announce an image without the long-text bit.
-Ignore the advertised filename. Check host PNG permission before opening
+Ignore the advertised filename. Check permission for the advertised MIME type before opening
 a separate same-account clipboard service connection to the pinned phone.
 Use the returned port on that phone only. The port is a routing hint.
 Each transfer requires a fresh transport key sent inside the authenticated
@@ -29,11 +29,12 @@ connection. Require authenticated records, ordered fragments, the announced
 length, contiguous offsets and a complete decodable image. Bound the transfer
 to 12 seconds. The shared session worker processes other events afterwards.
 
-The host reserves original JPEG attachments for native channels. Decode the
-JPEG and send a PNG representation through the external channel. Recheck
-authorization at submission. Never write the remote file to the filesystem.
+Decode only to validate the image. Check the detected MIME type against
+the announcement and recheck authorization for that exact type before
+submission. Pass the original bytes and MIME type to the host. A rejected
+image stays rejected. Never write the remote file to the filesystem.
 
 For a live check, create a fresh synthetic image with a known pattern. Verify
 the pattern in Gallery before copying. Repeat with a different PNG in a browser.
-Check the actual desktop pasteboard dimensions and decoded pixels for each.
+Compare the original bytes at host ingress, then check the desktop pasteboard.
 A successful local handoff alone does not establish clipboard application.

@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.21"
+	Version = "0.1.22"
 )
 const mime = "text/plain"
 
@@ -297,7 +297,7 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 		kind := mime
 		if offer := s.Image; offer != nil {
 			s.Image = nil
-			ok, err := p.recv.AuthorizeChannel(ctx, id, "image/png")
+			ok, err := p.recv.AuthorizeChannel(ctx, id, offer.MIME)
 			if err != nil || !ok {
 				status.Set("connected image_denied")
 				continue

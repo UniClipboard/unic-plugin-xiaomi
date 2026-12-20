@@ -9,7 +9,6 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/uniclipboard/unic v0.0.0-20261220111428-ce1869038f82
 	github.com/xtaci/kcp-go/v5 v5.7.12
-	golang.org/x/image v0.46.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -37,6 +36,7 @@ require (
 	github.com/xtaci/xlib-go v1.0.6 // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/image v0.46.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

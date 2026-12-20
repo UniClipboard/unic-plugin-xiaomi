@@ -7,12 +7,9 @@ import (
 	"encoding/binary"
 	"image"
 	_ "image/jpeg"
-	"image/png"
-	"math"
+	_ "image/png"
 	"net"
 	"time"
-
-	"golang.org/x/image/draw"
 )
 
 const clipService = "com.milink.service:universalClipboard"
@@ -213,56 +210,12 @@ func (c stream) receive(channel uint32, o ImageOffer) ([]byte, string, error) {
 	if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 24000000/cfg.Height || (o.MIME != "image/*" && o.MIME != mime) {
 		return nil, "", reason("image_format")
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
+	// Validate the complete stream, then pass the original bytes to the host.
+	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
 		return nil, "", reason("image_decode")
-	}
-	// External channels publish a bitmap representation. The host
-	// reserves original JPEG attachments for native transfers.
-	if format == "jpeg" {
-		data, err = clipboardPNG(img)
-		if err != nil {
-			return nil, "", reason("png_size")
-		}
-		mime = "image/png"
 	}
 	if c.event(id, 3) == nil {
 		_, _ = c.raw(time.Now().Add(100 * time.Millisecond))
 	}
 	return data, mime, nil
-}
-
-type limitedPNG struct{ bytes.Buffer }
-
-func (w *limitedPNG) Write(b []byte) (int, error) {
-	if len(b) > maxImage-w.Len() {
-		return 0, invalid
-	}
-	return w.Buffer.Write(b)
-}
-
-// External channels cap the complete representation at 16 MiB. Convert
-// JPEG samples to 8-bit RGB explicitly so Go does not emit 16-bit PNG.
-func clipboardPNG(img image.Image) ([]byte, error) {
-	b := img.Bounds()
-	rgb := image.NewRGBA(b)
-	draw.Draw(rgb, b, img, b.Min, draw.Src)
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	var dst limitedPNG
-	if err := enc.Encode(&dst, rgb); err == nil {
-		return dst.Bytes(), nil
-	}
-	// Leave headroom for filters and DEFLATE on incompressible RGB.
-	const pixels = 2560 * 1920
-	ratio := math.Sqrt(float64(pixels) / float64(b.Dx()*b.Dy()))
-	if ratio >= 1 {
-		return nil, invalid
-	}
-	small := image.NewRGBA(image.Rect(0, 0, max(1, int(math.Round(float64(b.Dx())*ratio))), max(1, int(math.Round(float64(b.Dy())*ratio)))))
-	draw.ApproxBiLinear.Scale(small, small.Bounds(), rgb, b, draw.Src, nil)
-	dst.Reset()
-	if err := enc.Encode(&dst, small); err != nil {
-		return nil, err
-	}
-	return dst.Bytes(), nil
 }
