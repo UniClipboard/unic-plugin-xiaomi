@@ -115,11 +115,40 @@ func (s *Session) Pull(ctx context.Context, i *Identity, o ImageOffer) ([]byte, 
 }
 func (c stream) write(b []byte) error { return c.send(Frame(129, c.box.Seal(nil, nil, b, nil))) }
 func (c stream) read() ([]byte, error) {
-	b, e := c.raw(c.until)
-	if e != nil || b == nil || b[0] != 129 || b[1] != 4 || int(order.Uint16(b[2:])) != len(b) {
-		return nil, reason("stream_frame")
+	var assembled []byte
+	var total uint16
+	for idx := uint16(0); ; idx++ {
+		b, e := c.raw(c.until)
+		if e != nil || b == nil {
+			return nil, reason("stream_timeout")
+		}
+		if int(order.Uint16(b[2:])) != len(b) {
+			return nil, reason("stream_length")
+		}
+		if b[0] == 129 && b[1] == 4 && idx == 0 {
+			return c.box.Open(nil, nil, b[4:], nil)
+		}
+		if b[0] != 130 || len(b) < 36 {
+			return nil, reason("stream_header")
+		}
+		if b[1] != 0x58 && b[1] != 0x18 {
+			return nil, reason("fragment_mode")
+		}
+		if idx == 0 {
+			total = order.Uint16(b[6:])
+		}
+		if total == 0 || total > 64 || order.Uint16(b[4:]) != idx || order.Uint16(b[6:]) != total {
+			return nil, reason("fragment_order")
+		}
+		v, e := c.box.Open(nil, nil, b[8:], nil)
+		if e != nil || len(v)+len(assembled) > 128<<10 {
+			return nil, reason("fragment_auth")
+		}
+		assembled = append(assembled, v...)
+		if idx+1 == total {
+			return assembled, nil
+		}
 	}
-	return c.box.Open(nil, nil, b[4:], nil)
 }
 func (c stream) event(id, event uint32) error {
 	return c.write(group(2, integer(0, id), integer(1, event), node(257, 2, []byte{255, 255})))
