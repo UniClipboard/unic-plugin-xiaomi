@@ -235,3 +235,11 @@ func TestLegacyIssuer(t *testing.T) {
 	}
 	awaitStatus(t, dir, "connected")
 }
+func TestDiscoveryAccount(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	eng := startWithFailure(t, t.Context(), dir, "account")
+	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
+		t.Fatal(e)
+	}
+	awaitStatus(t, dir, "discovering account_mismatch")
+}

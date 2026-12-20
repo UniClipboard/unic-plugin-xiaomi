@@ -48,3 +48,11 @@ The [reference enrollment](https://github.com/CakeAL/mi-connect-lite/blob/66a2f3
 decodes both PEM blocks. Its [account handshake](https://github.com/CakeAL/mi-connect-lite/blob/66a2f3b5d3b4b157a895c1a0ede3b1384319307b/crates/mc-identity/src/account_pair.rs#L432-L449)
 checks the account hash and the ECDSA proof over both ephemeral keys.
 The plugin retains both checks in addition to verifying the issuer signature.
+
+During discovery, the last completed scan may report a reason after
+`discovering`. `no_records` means the resolver returned no service entries.
+`no_ipv4` and `no_app_data` indicate incomplete or unusable records.
+`account_mismatch` means the advertised two-byte account hint differs
+from the local hint. It does not establish which account owns a device.
+`peer_mismatch` indicates a different phone from the previously paired one.
+The plugin continues scanning without exposing addresses or device IDs.

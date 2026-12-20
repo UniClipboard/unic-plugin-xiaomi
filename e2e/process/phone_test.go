@@ -205,6 +205,10 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (s *simulator) discover(ctx context.Context, i *mesh.Identity) (mesh.Phone, error) {
 	check(i.User == "123")
+	if os.Getenv("SIM_FAILURE") == "account" {
+		b := append([]byte{2, 65, 1, 1, 2, 3, 4}, digest([]byte("456"))[:2]...)
+		return i.Advert(enc.EncodeToString(append(b, 10, 3, 1, 1, 1)), net.IPv4(127, 0, 0, 1))
+	}
 	if s.restored {
 		mark("rediscovered")
 	}

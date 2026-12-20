@@ -19,12 +19,15 @@ type Phone struct {
 
 func (i *Identity) Advert(data string, ip net.IP) (Phone, error) {
 	b, e := b64.DecodeString(data)
-	if e != nil || len(b) < 9 || !bytes.Equal(b[:3], []byte{2, 65, 1}) || !bytes.Equal(b[7:9], hash([]byte(i.User))[:2]) {
-		return Phone{}, invalid
+	if e != nil || len(b) < 9 || !bytes.Equal(b[:3], []byte{2, 65, 1}) {
+		return Phone{}, reason("header")
+	}
+	if !bytes.Equal(b[7:9], hash([]byte(i.User))[:2]) {
+		return Phone{}, reason("account_mismatch")
 	}
 	id := fmt.Sprintf("%X", b[3:7])
 	if i.Peer != "" && short(i.Peer) != id {
-		return Phone{}, invalid
+		return Phone{}, reason("peer_mismatch")
 	}
 	var port int
 	for b = b[9:]; len(b) > 0; {
@@ -55,23 +58,31 @@ func Discover(ctx context.Context, i *Identity) (Phone, error) {
 	defer cancel()
 	resolver, e := zeroconf.NewResolver(zeroconf.SelectIPTraffic(zeroconf.IPv4))
 	if e != nil {
-		return Phone{}, invalid
+		return Phone{}, reason("resolver")
 	}
 	entries := make(chan *zeroconf.ServiceEntry, 16)
 	if resolver.Browse(ctx, "_lyra-mdns._udp", "local.", entries) != nil {
-		return Phone{}, invalid
+		return Phone{}, reason("browse")
 	}
 	var found Phone
+	var rejection error = reason("no_records")
 	ambiguous := false
 	for entry := range entries {
+		rejection = reason("no_ipv4")
 		for _, ip := range entry.AddrIPv4 {
 			if !ip.IsPrivate() && !ip.IsLinkLocalUnicast() {
 				continue
 			}
+			rejection = reason("no_app_data")
 			for _, txt := range entry.Text {
 				if value, ok := strings.CutPrefix(txt, "AppData="); ok {
 					p, e := i.Advert(value, ip)
-					if e != nil || !strings.EqualFold(entry.Instance, p.ID) {
+					if e != nil {
+						rejection = e
+						continue
+					}
+					if !strings.EqualFold(entry.Instance, p.ID) {
+						rejection = reason("instance_mismatch")
 						continue
 					}
 					if found.ID != "" && found.ID != p.ID {
@@ -82,8 +93,11 @@ func Discover(ctx context.Context, i *Identity) (Phone, error) {
 			}
 		}
 	}
-	if ambiguous || found.ID == "" {
-		return Phone{}, invalid
+	if ambiguous {
+		return Phone{}, reason("multiple_devices")
+	}
+	if found.ID == "" {
+		return Phone{}, rejection
 	}
 	return found, nil
 }

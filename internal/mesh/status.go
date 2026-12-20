@@ -1,5 +1,7 @@
 package mesh
 
+import "strings"
+
 // Only local codes may reach disk. Never serialize an underlying error,
 // request, certificate or server-provided message.
 type reason string
@@ -20,4 +22,18 @@ func (s *Status) fail(err error) {
 		code = "invalid_response"
 	}
 	s.Set("failed " + s.last + " " + string(code))
+}
+
+func (s *Status) Discovery(err error) {
+	if err == nil {
+		if !strings.HasPrefix(s.last, "discovering") {
+			s.Set("discovering")
+		}
+		return
+	}
+	code, ok := err.(reason)
+	if !ok {
+		code = "invalid_advert"
+	}
+	s.Set("discovering " + string(code))
 }

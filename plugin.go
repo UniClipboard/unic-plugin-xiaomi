@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.4"
+	Version = "0.1.5"
 )
 const mime = "text/plain"
 
@@ -221,8 +221,9 @@ func (p *Plugin) run(ctx context.Context) {
 		if id == "" {
 			status.Set("waiting_for_channel")
 		} else {
-			status.Set("discovering")
+			status.Discovery(nil)
 			phone, err := p.Discover(ctx, i)
+			status.Discovery(err)
 			if err == nil && p.channel(ctx) == id {
 				status.Set("mesh_handshake")
 				session, err := mesh.Connect(ctx, i, phone)
