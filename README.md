@@ -5,9 +5,9 @@ the built-in HyperOS interconnect service and the China-region Xiaomi account
 endpoints. The desktop binary runs without CGO, Rust or an official desktop client.
 This independent project has no affiliation with Xiaomi.
 
-**Only simulated interoperability has been tested.** Live Passport responses,
-certificate profiles, multicast discovery and phone firmware behavior remain
-unverified. Run the [isolated check](docs/local-integration.md) first.
+Live checks used a Xiaomi 14 and macOS with the standalone UniClipboard
+daemon. Other firmware and platforms may behave differently. Run the
+[isolated check](docs/local-integration.md) first.
 
 ## Setup for an authorized device
 
@@ -39,7 +39,13 @@ unverified. Run the [isolated check](docs/local-integration.md) first.
    A configuration change revokes the host's previous channel authorization.
    Disable the HyperOS channel to stop transfers.
 
-Only nonempty UTF-8 plain text up to **3072 bytes** is eligible. Larger text
+For a phone image, choose **Copy to clipboard** in Gallery or **Copy image**
+in the browser. Paste on the desktop in an editor that accepts images.
+The plugin receives one PNG or JPEG at a time (16 MiB input, 24 megapixels,
+64 MiB PNG output). JPEG is converted to a bitmap without EXIF metadata or
+orientation correction. Desktop-to-phone image transfer is unsupported.
+
+Both directions support nonempty UTF-8 plain text up to **3072 bytes**. Larger text
 is rejected intact. The host controls sensitive content and routing. Incoming
 text goes only to the host. A sent status means local KCP acceptance. The
 plugin cannot confirm that the phone applied the text.

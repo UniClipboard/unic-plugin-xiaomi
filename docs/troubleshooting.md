@@ -71,3 +71,15 @@ run the bundled `unic daemon stop` and reopen the app.
 
 A `failed mesh_handshake` reason identifies the failed handshake step.
 Discovery succeeded, but clipboard delivery still requires a live session.
+
+After connection, the status file shows the last handoff in the current session.
+`connected sent_locally` means that the plugin wrote the encrypted message to
+the local transport. It cannot confirm a paste on the phone.
+`connected received` means that the host accepted an incoming text event.
+`connected receive_error` means that the host returned an error.
+
+To check both directions, use two distinct, non-sensitive text markers.
+Copy the first on the phone, then paste into an empty local editor on the Mac.
+Copy the second on the Mac, then paste into an empty field on the phone.
+Compare each paste with the original on the sending device. Use fresh markers
+for every run to exclude stale clipboard contents and duplicate suppression.

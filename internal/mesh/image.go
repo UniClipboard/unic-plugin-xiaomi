@@ -13,7 +13,7 @@ import (
 )
 
 const clipService = "com.milink.service:universalClipboard"
-const maxImage = 8 << 20
+const maxImage = 16 << 20
 
 var order = binary.BigEndian
 
@@ -218,7 +218,7 @@ func (c stream) receive(channel uint32, o ImageOffer) ([]byte, string, error) {
 	// reserves original JPEG attachments for native transfers.
 	if format == "jpeg" {
 		var dst limitedPNG
-		if png.Encode(&dst, img) != nil {
+		if (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&dst, img) != nil {
 			return nil, "", reason("png_size")
 		}
 		data = dst.Bytes()
@@ -233,7 +233,7 @@ func (c stream) receive(channel uint32, o ImageOffer) ([]byte, string, error) {
 type limitedPNG struct{ bytes.Buffer }
 
 func (w *limitedPNG) Write(b []byte) (int, error) {
-	if len(b) > maxImage-w.Len() {
+	if len(b) > (64<<20)-w.Len() {
 		return 0, invalid
 	}
 	return w.Buffer.Write(b)

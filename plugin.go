@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.19"
+	Version = "0.1.20"
 )
 const mime = "text/plain"
 
@@ -135,12 +135,12 @@ func text(ctx context.Context, v plugin.SyncView) ([]byte, error) {
 	return nil, nil
 }
 
-func (p *Plugin) channel(ctx context.Context) string {
+func (p *Plugin) channel(ctx context.Context, kind string) string {
 	id, e := p.recv.ResolveChannel(ctx, []byte("local:HyperOS"))
 	if e != nil || id == "" {
 		return ""
 	}
-	ok, e := p.recv.AuthorizeChannel(ctx, id, mime)
+	ok, e := p.recv.AuthorizeChannel(ctx, id, kind)
 	if e != nil || !ok {
 		return ""
 	}
@@ -155,7 +155,7 @@ func (p *Plugin) Submit(ctx context.Context, v plugin.SyncView, h plugin.SyncHos
 	if e != nil || b == nil {
 		return false, e
 	}
-	id := p.channel(ctx)
+	id := p.channel(ctx, mime)
 	if id == "" {
 		return false, nil
 	}
@@ -217,14 +217,14 @@ func (p *Plugin) run(ctx context.Context) {
 	defer status.Set("stopped")
 	delay := time.Second
 	for ctx.Err() == nil {
-		id := p.channel(ctx)
+		id := p.channel(ctx, "")
 		if id == "" {
 			status.Set("waiting_for_channel")
 		} else {
 			status.Discovery(nil)
 			phone, err := p.Discover(ctx, i)
 			status.Discovery(err)
-			if err == nil && p.channel(ctx) == id {
+			if err == nil && p.channel(ctx, "") == id {
 				status.Set("mesh_handshake")
 				session, err := mesh.Connect(ctx, i, phone)
 				if err == nil {
@@ -269,7 +269,7 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 	check := time.Now()
 	for ctx.Err() == nil {
 		if time.Since(check) > 5*time.Second {
-			if p.channel(ctx) != id {
+			if p.channel(ctx, "") != id {
 				return
 			}
 			check = time.Now()
@@ -277,7 +277,7 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 		if j := p.take(); j != nil {
 			j.host.Report(j.target, plugin.SyncSending, nil)
 			switch {
-			case j.target != id || time.Now().After(j.expires) || p.channel(ctx) != id:
+			case j.target != id || time.Now().After(j.expires) || p.channel(ctx, mime) != id:
 				j.host.Report(j.target, plugin.SyncFailed, nil)
 			case p.echo(j.text, false):
 				j.host.Report(id, plugin.SyncSuperseded, nil)
@@ -308,20 +308,15 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 				status.Fail(e)
 				continue
 			}
-			ok, err = p.recv.AuthorizeChannel(ctx, id, kind)
-			if err != nil || !ok {
-				status.Set("connected image_denied")
-				continue
-			}
 		}
-		if b == nil || p.echo(b, true) || p.channel(ctx) != id {
+		if b == nil || p.echo(b, true) || p.channel(ctx, kind) != id {
 			continue
 		}
-		p.remember(b, true)
 		err := p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: kind, Data: b}}})
 		if err != nil {
 			status.Set("connected receive_error")
 		} else {
+			p.remember(b, true)
 			status.Set("connected received")
 		}
 	}
