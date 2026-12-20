@@ -42,7 +42,7 @@ daemon. Other firmware and platforms may behave differently. Run the
 For a phone image, choose **Copy to clipboard** in Gallery or **Copy image**
 in the browser. Paste on the desktop in an editor that accepts images.
 The plugin receives one PNG or JPEG at a time (16 MiB input, 24 megapixels,
-64 MiB PNG output). JPEG is converted to a bitmap without EXIF metadata or
+16 MiB PNG output). JPEG conversion retains the original dimensions when the PNG fits. Otherwise it scales proportionally to about 4.9 megapixels. Conversion omits EXIF metadata and
 orientation correction. Desktop-to-phone image transfer is unsupported.
 
 Both directions support nonempty UTF-8 plain text up to **3072 bytes**. Larger text
