@@ -11,11 +11,9 @@ image_files_as_images = true
 transport_kind = "object_store"
 external_channels = true
 default_channel = "HyperOS"
-settings_schema = "settings.schema.json"
-settings_sha256 = "b1f54be73e6956d7f49d652ce4ded8601acb27cbedfded35656842f4278434d4"
 name = "Xiaomi HyperOS"
 summary = "Sync only short text and PNG or JPEG images with one HyperOS phone. Files and folders are unsupported."
-management = [{ id = "login", label = "Xiaomi QR sign-in" }]
+management = [{ id = "login", label = "小米手机扫码登录" }]
 
 [i18n.zh]
 summary = "仅与一台 HyperOS 手机同步短文本和 PNG 或 JPEG 图片。不支持文件和文件夹同步。"

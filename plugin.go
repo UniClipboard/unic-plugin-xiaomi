@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -21,9 +20,6 @@ const (
 	Version = "0.1.30"
 )
 const mime = "text/plain"
-
-//go:embed settings.schema.json
-var schema []byte
 
 type receiver interface {
 	plugin.Receiver
@@ -42,7 +38,6 @@ type job struct {
 type Plugin struct {
 	Discover func(context.Context, *mesh.Identity) (mesh.Phone, error)
 	recv     receiver
-	login    bool
 	authMu   sync.Mutex
 	active   *attempt
 	lifetime context.Context
@@ -70,24 +65,18 @@ func New() *Plugin { return &Plugin{Discover: mesh.Discover} }
 func (*Plugin) Spec() plugin.Spec {
 	return plugin.Spec{
 		ID: ID, Version: Version, APIVersion: 1,
-		Management:    []plugin.ManagementOperation{{ID: "login", Label: "Xiaomi QR sign-in"}},
+		Management:    []plugin.ManagementOperation{{ID: "login", Label: "小米手机扫码登录"}},
 		Capabilities:  []string{plugin.CapSyncBackend, plugin.CapOriginalReceive + "image/jpeg", plugin.CapOriginalSend + "image/jpeg"},
 		TransportKind: plugin.TransportObjectStore, ExternalChannels: true,
-		SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema)),
 	}
 }
 
 func (p *Plugin) SetReceiver(r plugin.Receiver) { p.recv, _ = r.(receiver) }
 
 func (p *Plugin) Init(_ context.Context, _ plugin.Host, c plugin.Config) error {
-	for k, v := range c {
-		b, ok := v.(bool)
-		if !ok || k != "login" {
-			return plugin.ErrInvalidConfig
-		}
-		p.login = b
+	if len(c) != 0 {
+		return plugin.ErrInvalidConfig
 	}
-
 	return nil
 }
 
@@ -223,24 +212,14 @@ func (p *Plugin) take() *job {
 }
 
 func (p *Plugin) run(ctx context.Context) {
-	os.Remove(mesh.QR)
 	var status mesh.Status
 	status.Set("identity_restore")
 	i, e := mesh.Restore()
 	if errors.Is(e, os.ErrNotExist) {
-		if p.login {
-			i, e = mesh.Enroll(ctx, &status, nil)
-			if e == nil {
-				e = i.Save(&status)
-			}
-		} else {
-			status.Set("signed_out")
-		}
-		if e != nil {
-			i = p.awaitLogin(ctx, &status)
-			if i == nil {
-				return
-			}
+		status.Set("signed_out")
+		i = p.awaitLogin(ctx, &status)
+		if i == nil {
+			return
 		}
 	} else if e != nil {
 		status.Set("failed identity_restore invalid_or_unreadable")

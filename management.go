@@ -92,7 +92,7 @@ func (p *Plugin) awaitLogin(ctx context.Context, status *mesh.Status) *mesh.Iden
 			}
 			p.authMu.Lock()
 			if a.ctx.Err() == nil {
-				a.result = plugin.ManagementResult{Status: "running", Kind: "display", Step: "scan", QR: qr, Text: "Scan with Xiaomi Account, approve, then continue."}
+				a.result = plugin.ManagementResult{Status: "running", Kind: "display", Step: "scan", QR: qr, Text: "请使用小米手机扫码，并在手机上确认登录。"}
 			}
 			p.authMu.Unlock()
 			select {

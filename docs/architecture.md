@@ -65,7 +65,8 @@ not change the local sign-in state or authorize a clipboard read.
 The plugin pins UniClipboard at `1f2670cbe7c56ceefe96b08a047a15809959628a`.
 The manifest and SDK declare the same instance-scoped `login` operation.
 Engine owns request deduplication, single-use reveal, revision checks and expiry.
-Desktop acknowledges the display after the user scans the code. The plugin
+Desktop can acknowledge QR display automatically and keep the code visible
+while waiting for phone approval. The acknowledgement grants no authority. The plugin
 then polls Xiaomi, verifies the certificate and checks host channel access.
 One worker serializes enrollment and Mesh sessions. Cancellation and replacement
 invalidate the attempt under the same lock as the atomic private file commit.

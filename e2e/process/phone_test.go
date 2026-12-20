@@ -153,15 +153,11 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/longPolling/loginUrl":
 		data = `{"code":0,"loginUrl":"https://account.xiaomi.com/synthetic","lp":"https://c3.lp.account.xiaomi.com/poll"}`
 	case "/poll":
-		if failure == "settings" {
-			_, err := os.Stat(mesh.QR)
-			check(os.IsNotExist(err))
-			s.polls++
-			if s.polls == 1 {
-				failure = "poll"
-			}
-		} else {
-			check(bytes.HasPrefix(must(os.ReadFile(mesh.QR)), []byte{137, 80, 78, 71}))
+		_, err := os.Stat("login.png")
+		check(os.IsNotExist(err))
+		s.polls++
+		if failure == "settings" && s.polls == 1 {
+			failure = "poll"
 		}
 		data = `{"code":0,"userId":"123","cUserId":"fixture","passToken":"synthetic"}`
 		if failure == "poll" {

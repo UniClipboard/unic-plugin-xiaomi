@@ -28,11 +28,13 @@ daemon. Other firmware and platforms may behave differently. Run the
 
 2. Enable interconnect on one phone. Use the same trusted IPv4 LAN. Only one
    matching phone should advertise during the first connection.
-3. In Desktop, open **Plugins → Xiaomi HyperOS**. Leave headless sign-in off.
+3. In Desktop, open **Plugins → Xiaomi HyperOS**.
    Enable the plugin and restart the service if requested. Check that the
    HyperOS channel is enabled. An existing valid identity connects automatically.
-4. If signed out, select **Xiaomi QR sign-in**. Keep the code private.
-   Scan it with Xiaomi Account, approve on the phone and select **Continue**.
+4. If signed out, select **小米手机扫码登录** in plugin settings. Keep the code private.
+   Scan it with Xiaomi Account and approve on the phone. Desktop builds
+   with automatic QR acknowledgement show **登录成功** in the same dialog.
+   On the original #3403 host, select **Continue** after phone approval.
    Use **Refresh** to replace the challenge or **Close** to cancel. Each attempt
    lasts up to two minutes. After failure or expiry, start sign-in again.
    Desktop displays the code in memory. Never copy or capture a real code.
@@ -42,12 +44,6 @@ daemon. Other firmware and platforms may behave differently. Run the
    It contains a private key, certificates, account ID, computer identity and,
    after pairing, the authenticated phone ID. Sign-in tokens stay in memory.
    Changing settings can revoke channel authorization.
-
-For a headless service only, save `{"values":{"login":true}}` with
-`unic plugin settings save unic.xiaomi SETTINGS.json` before running
-`unic plugin enable unic.xiaomi`. Restart if required. With no saved identity,
-this explicit mode writes a private `plugin-data/unic.xiaomi/login.png`
-until polling ends. Scan and approve on the phone. Keep the image private.
 
 For a phone image, choose **Copy to clipboard** in Gallery or **Copy image**
 in the browser. Paste on the desktop in an editor that accepts images.

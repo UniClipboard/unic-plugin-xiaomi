@@ -52,7 +52,7 @@ func startWithFailure(t *testing.T, ctx context.Context, dir, failure string) *e
 	}
 	sum := sha256.Sum256(b)
 	spec := xiaomi.New().Spec()
-	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Config: plugin.Config{"login": failure != "settings"}, Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir, "SIM_FAILURE=" + failure}}}}})
+	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir, "SIM_FAILURE=" + failure}}}}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -141,6 +141,7 @@ func runHyperOS(t *testing.T, mode string) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	exerciseLogin(t, ctx, eng, dir, false)
 	await(t, dir, "rejected-foreign")
 	await(t, dir, "ready")
 	awaitStatus(t, dir, "connected")
@@ -219,7 +220,11 @@ func TestLoginDiagnostics(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			dir := must(filepath.EvalSymlinks(t.TempDir()))
-			startWithFailure(t, t.Context(), dir, mode)
+			eng := startWithFailure(t, t.Context(), dir, mode)
+			if _, err := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
+				t.Fatal(err)
+			}
+			exerciseLogin(t, t.Context(), eng, dir, false)
 			awaitStatus(t, dir, want)
 			if _, e := os.Stat(filepath.Join(dir, "plugin-data", xiaomi.ID, "login.png")); !os.IsNotExist(e) {
 				t.Fatal("QR retained")
@@ -234,6 +239,7 @@ func TestLegacyIssuer(t *testing.T) {
 	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
 		t.Fatal(e)
 	}
+	exerciseLogin(t, t.Context(), eng, dir, false)
 	awaitStatus(t, dir, "connected")
 }
 func TestDiscoveryAccount(t *testing.T) {
@@ -242,6 +248,7 @@ func TestDiscoveryAccount(t *testing.T) {
 	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
 		t.Fatal(e)
 	}
+	exerciseLogin(t, t.Context(), eng, dir, false)
 	awaitStatus(t, dir, "discovering account_mismatch")
 }
 
@@ -256,6 +263,11 @@ func TestSettingsLogin(t *testing.T) {
 	if _, err := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
 		t.Fatal(err)
 	}
+	exerciseLogin(t, ctx, eng, dir, true)
+}
+
+func exerciseLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string, full bool) {
+	t.Helper()
 	cmd := api.ManagementCommand{Instance: xiaomi.ID, Authorization: rand.Text() + rand.Text(), Profile: "instance-display-wait-v1"}
 	call := func(method string) api.ManagementSnapshot {
 		t.Helper()
@@ -302,11 +314,17 @@ func TestSettingsLogin(t *testing.T) {
 		if _, err := eng.ManagePlugin(ctx, cmd); err == nil {
 			t.Fatal("second reveal")
 		}
-		if _, err := os.Stat(filepath.Join(root, mesh.QR)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(root, "login.png")); !os.IsNotExist(err) {
 			t.Fatal("file challenge")
 		}
 		t.Log("start to reveal", time.Since(before))
 		cmd.Acknowledge = true
+	}
+	if !full {
+		start()
+		call("submit")
+		wait()
+		return
 	}
 	if os.Getenv("XIAOMI_E2E_EXPIRY") == "1" {
 		start()

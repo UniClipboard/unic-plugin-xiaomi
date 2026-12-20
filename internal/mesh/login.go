@@ -15,19 +15,16 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/skip2/go-qrcode"
 )
 
 const passport = "https://account.xiaomi.com"
 const service = "/pass/serviceLogin?sid=miconnect&_json=true"
 const path = "/appgateway/miot/miconnect_server/MiconnectService/common/"
-const QR = "login.png"
 
 type cloud struct {
 	status      *Status
@@ -129,24 +126,11 @@ func (c *cloud) login(ctx context.Context, display func(string) error) (string, 
 	if session.Code == nil || *session.Code != 0 || !accountURL(session.LoginURL) || !accountURL(session.LP) {
 		return "", invalid
 	}
-	if display != nil {
-		c.status.Set("waiting_for_scan")
-		if e := display(session.LoginURL); e != nil {
-			return "", e
-		}
-	} else {
-		c.status.Set("qr_write")
-		png, e := qrcode.Encode(session.LoginURL, qrcode.Medium, 384)
-		if e != nil || privateFile(QR, png) != nil {
-			return "", invalid
-		}
-		defer os.Remove(QR)
-		c.status.Set("waiting_for_scan")
+	c.status.Set("waiting_for_scan")
+	if err := display(session.LoginURL); err != nil {
+		return "", err
 	}
 	a, _, e := c.get(ctx, session.LP, nil)
-	if display == nil {
-		os.Remove(QR)
-	}
 	c.status.Set("qr_confirm")
 	if e != nil {
 		return "", e

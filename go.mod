@@ -6,7 +6,6 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/miekg/dns v1.1.74
-	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/uniclipboard/unic v0.0.0-20261220155436-1f2670cbe7c5
 	github.com/xtaci/kcp-go/v5 v5.7.12
 	google.golang.org/protobuf v1.36.12

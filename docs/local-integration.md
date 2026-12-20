@@ -10,7 +10,7 @@ sh scripts/verify.sh > .artifacts/verification.log 2>&1
 cat .artifacts/verification.log
 ```
 
-The script checks vet, settings generation, manifest fields and the pure Go
+The script checks vet, absence of static settings, manifest fields and the pure Go
 build. TestHyperOS runs Engine in a temporary profile with a self-executing
 plugin subprocess. The test substitutes a synthetic HTTP transport and a
 synthetic AppData record. It runs real KCP over loopback with ephemeral

@@ -1,12 +1,10 @@
 # Troubleshooting
 
 - Missing sign-in button. Check the host revision, enable the plugin and
-  apply any pending restart. Leave headless sign-in off for Desktop.
-- Sign-in unavailable. Check for an existing identity or an active headless
-  login. Desktop lists declared operations even when enrollment is unavailable.
+  apply any pending restart.
+- Sign-in unavailable. Check for an existing identity. Sign-in uses the
+  native dialog only. No QR file is created.
   For a failed or expired attempt, open sign-in again. Keep the code private.
-- Missing headless QR file. Only explicit headless sign-in creates a file.
-  Restart the service to replace an expired file challenge.
 - Invalid identity. Stop the plugin before inspecting permissions. A corrupt
   or expired certificate stops the worker. To enroll again, secure the old
   private state outside the instance directory and start with no identity file.
