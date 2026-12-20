@@ -86,13 +86,16 @@ func (s *Session) Pull(ctx context.Context, i *Identity, o ImageOffer) ([]byte, 
 		if b[0] == 17 {
 			return nil, "", reason("port_closed")
 		}
-		if b[0] == 41 && (len(b) < 34 || b[5] == 0) {
-			return nil, "", reason("port_plain")
-		}
-		if b[0] != 41 {
+		if b[0] != 41 || len(b) < 6 || b[4] != 1 {
 			continue
 		}
-		data, e := primary.box.Open(nil, nil, b[6:], nil)
+		// HyperOS sends the routing hint in a clear kind-41 record. Only
+		// the authenticated phone IP is eligible. Stream records always require
+		// the fresh key delivered through the authenticated AccountPair session.
+		data := b[6:]
+		if b[5] != 0 {
+			data, e = primary.box.Open(nil, nil, data, nil)
+		}
 		if e != nil || len(data) < 16 || data[0] != 16 || data[2] != 3 || data[3] != 16 || int(order.Uint16(data[4:])) != len(data) {
 			return nil, "", reason("port_record")
 		}
