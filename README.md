@@ -1,5 +1,7 @@
 # Xiaomi HyperOS for UniClipboard
 
+**Plugin 0.1.30 requires UniClipboard 2.7.0 or later.**
+
 This backend syncs only short text and PNG or JPEG images with one same-account
 HyperOS phone. It does not transfer files or folders. You can turn off file
 and folder sync for this instance in Desktop. An eligible single image file
@@ -16,10 +18,9 @@ daemon. Other firmware and platforms may behave differently. Run the
 
 ## Setup for an authorized device
 
-1. Upgrade Desktop and the service to a build containing
-   [UniClipboard #3403](https://github.com/UniClipboard/UniClipboard/pull/3403)
-   before installing plugin 0.1.30. Its RPC handshake requires the management
-   digest. Older hosts must stay on plugin 0.1.29 (revision `f221a4b82`).
+1. Upgrade both UniClipboard Desktop and the service to 2.7.0 or later
+   before installing plugin 0.1.30. On earlier hosts, keep plugin 0.1.29
+   (revision `f221a4b82`). The installer does not enforce the minimum version.
    Build a reviewed revision with Go 1.27.4 or later.
 
    ```sh

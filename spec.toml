@@ -12,8 +12,8 @@ transport_kind = "object_store"
 external_channels = true
 default_channel = "HyperOS"
 name = "Xiaomi HyperOS"
-summary = "Sync only short text and PNG or JPEG images with one HyperOS phone. Files and folders are unsupported."
+summary = "Requires UniClipboard 2.7.0 or later. Sync only short text and PNG or JPEG images with one HyperOS phone. Files and folders are unsupported."
 management = [{ id = "login", label = "小米手机扫码登录" }]
 
 [i18n.zh]
-summary = "仅与一台 HyperOS 手机同步短文本和 PNG 或 JPEG 图片。不支持文件和文件夹同步。"
+summary = "需要 UniClipboard 2.7.0 或更高版本。仅与一台 HyperOS 手机同步短文本和 PNG 或 JPEG 图片。不支持文件和文件夹同步。"

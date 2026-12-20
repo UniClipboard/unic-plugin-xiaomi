@@ -1,6 +1,7 @@
 # Troubleshooting
 
-- Missing sign-in button. Check the host revision, enable the plugin and
+- Missing sign-in button. Check that Desktop and the service both run
+  UniClipboard 2.7.0 or later. Enable the plugin and
   apply any pending restart.
 - Sign-in unavailable. Check for an existing identity. Sign-in uses the
   native dialog only. No QR file is created.
