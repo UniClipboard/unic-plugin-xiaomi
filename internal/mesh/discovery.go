@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"github.com/miekg/dns"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/grandcat/zeroconf"
@@ -64,6 +67,7 @@ func Discover(ctx context.Context, i *Identity) (Phone, error) {
 	if resolver.Browse(ctx, "_lyra-mdns._udp", "local.", entries) != nil {
 		return Phone{}, reason("browse")
 	}
+	probe := queryLyra(ctx)
 	var found Phone
 	var rejection error = reason("no_records")
 	ambiguous := false
@@ -97,7 +101,42 @@ func Discover(ctx context.Context, i *Identity) (Phone, error) {
 		return Phone{}, reason("multiple_devices")
 	}
 	if found.ID == "" {
+		if rejection == reason("no_records") && probe != nil {
+			return Phone{}, probe
+		}
 		return Phone{}, rejection
 	}
 	return found, nil
+}
+
+// zeroconf discards per-interface write errors. Check the default route
+// independently, without using a unicast reply to select a peer.
+func queryLyra(ctx context.Context) error {
+	c, e := net.ListenUDP("udp4", nil)
+	if e != nil {
+		return reason("query_socket")
+	}
+	defer c.Close()
+	m := new(dns.Msg)
+	m.SetQuestion("_lyra-mdns._udp.local.", dns.TypePTR)
+	m.RecursionDesired = false
+	m.Question[0].Qclass |= 1 << 15
+	b, e := m.Pack()
+	if e != nil {
+		return reason("query_format")
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		c.SetWriteDeadline(deadline)
+	}
+	_, e = c.WriteToUDP(b, &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353})
+	switch {
+	case e == nil:
+		return nil
+	case errors.Is(e, syscall.EACCES), errors.Is(e, syscall.EPERM):
+		return reason("query_denied")
+	case errors.Is(e, syscall.EHOSTUNREACH), errors.Is(e, syscall.ENETUNREACH):
+		return reason("query_unreachable")
+	default:
+		return reason("query_write")
+	}
 }

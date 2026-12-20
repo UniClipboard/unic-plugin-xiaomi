@@ -56,3 +56,8 @@ During discovery, the last completed scan may report a reason after
 from the local hint. It does not establish which account owns a device.
 `peer_mismatch` indicates a different phone from the previously paired one.
 The plugin continues scanning without exposing addresses or device IDs.
+
+The resolver suppresses multicast write errors. A separate Lyra PTR query
+checks the default route. If discovery returns no records, `query_denied`
+indicates a denied send and `query_unreachable` indicates an unreachable
+network or host. Check the application's Local Network permission on macOS.
