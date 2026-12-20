@@ -202,13 +202,14 @@ func awaitStatus(t *testing.T, dir, want string) {
 }
 func TestLoginDiagnostics(t *testing.T) {
 	for mode, want := range map[string]string{
-		"bad_ca": "failed identity_verify ca_encoding",
-		"not_ca": "failed identity_verify ca_constraints",
-		"token":  "failed service_token missing_token",
-		"cert":   "failed identity_verify subject",
-		"http":   "failed ca_request http_403",
-		"poll":   "failed qr_confirm rejected",
-		"save":   "failed identity_save write",
+		"wrong_key": "failed identity_verify chain",
+		"bad_ca":    "failed identity_verify ca_encoding",
+		"not_ca":    "failed identity_verify ca_v3_missing_constraints",
+		"token":     "failed service_token missing_token",
+		"cert":      "failed identity_verify subject",
+		"http":      "failed ca_request http_403",
+		"poll":      "failed qr_confirm rejected",
+		"save":      "failed identity_save write",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			dir := must(filepath.EvalSymlinks(t.TempDir()))
@@ -219,4 +220,13 @@ func TestLoginDiagnostics(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLegacyIssuer(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	eng := startWithFailure(t, t.Context(), dir, "legacy")
+	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
+		t.Fatal(e)
+	}
+	awaitStatus(t, dir, "connected")
 }

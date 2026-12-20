@@ -80,10 +80,10 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 	if e != nil || c.IsCA {
 		return nil, "", invalid
 	}
-	_, e = c.Verify(x509.VerifyOptions{Roots: i.roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+	chains, e := c.Verify(x509.VerifyOptions{Roots: i.roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 	p := strings.Split(c.Subject.CommonName, ".")
 	key, ok := c.PublicKey.(*ecdsa.PublicKey)
-	if e != nil {
+	if e != nil || len(chains) != 1 || len(chains[0]) != 2 {
 		return nil, "", reason("chain")
 	}
 	if !ok || key.Curve != elliptic.P256() || len(p) < 4 || short(p[2]) == "" || strings.Join(p[:4], ".") != subject(i.User, p[2], kind) {
@@ -100,7 +100,12 @@ func (i *Identity) validate() error {
 	if e != nil {
 		return reason("ca_x509")
 	}
-	if !ca.IsCA {
+	// Only the authenticated lv2Cert response supplies the trust anchor.
+	// X.509 v1 has no extensions. Verify still checks both leaf signatures.
+	if ca.Version == 3 && !ca.BasicConstraintsValid {
+		return reason("ca_v3_missing_constraints")
+	}
+	if ca.Version != 1 && !ca.IsCA {
 		return reason("ca_constraints")
 	}
 	if i.User == "" || i.UUID == "" || i.Peer != "" && short(i.Peer) == "" {

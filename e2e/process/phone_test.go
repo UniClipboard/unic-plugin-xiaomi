@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -68,6 +69,27 @@ type simulator struct {
 	restored bool
 }
 
+// Go emits v3 certificates. Encode a synthetic v1 issuer without extensions.
+func legacyIssuer(ca *x509.Certificate, key *ecdsa.PrivateKey) *x509.Certificate {
+	alg := pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}}
+	name := ca.Subject.ToRDNSequence()
+	tbs := must(asn1.Marshal(struct {
+		Serial    *big.Int
+		Algorithm pkix.AlgorithmIdentifier
+		Issuer    pkix.RDNSequence
+		Validity  struct{ Start, End time.Time }
+		Subject   pkix.RDNSequence
+		Public    asn1.RawValue
+	}{ca.SerialNumber, alg, name, struct{ Start, End time.Time }{ca.NotBefore, ca.NotAfter}, name, asn1.RawValue{FullBytes: ca.RawSubjectPublicKeyInfo}}))
+	sig := must(ecdsa.SignASN1(rand.Reader, key, digest(tbs)))
+	der := must(asn1.Marshal(struct {
+		Body      asn1.RawValue
+		Algorithm pkix.AlgorithmIdentifier
+		Signature asn1.BitString
+	}{asn1.RawValue{FullBytes: tbs}, alg, asn1.BitString{Bytes: sig, BitLength: 8 * len(sig)}}))
+	return must(x509.ParseCertificate(der))
+}
+
 func newSimulator() *simulator {
 	dir := os.Getenv("SIM_DIR")
 	check(dir != "")
@@ -82,6 +104,10 @@ func newSimulator() *simulator {
 	}
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Fixture CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
 	s.ca = must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, ca, ca, &s.key.PublicKey, s.key))))
+	switch os.Getenv("SIM_FAILURE") {
+	case "legacy", "wrong_key":
+		s.ca = legacyIssuer(s.ca, s.key)
+	}
 	return s
 }
 
@@ -143,6 +169,9 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 		payload := strings.ReplaceAll(string(cert(der)), "\n", "")
 		if strings.HasSuffix(r.URL.Path, "/lv2Cert") {
 			switch failure {
+			case "wrong_key":
+				other := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+				payload = string(cert(legacyIssuer(&x509.Certificate{Subject: s.ca.Subject, SerialNumber: s.ca.SerialNumber, NotBefore: s.ca.NotBefore, NotAfter: s.ca.NotAfter, RawSubjectPublicKeyInfo: must(x509.MarshalPKIXPublicKey(&other.PublicKey))}, other).Raw))
 			case "bad_ca":
 				payload = "-----BEGIN CERTIFICATE-----invalid!-----END CERTIFICATE-----"
 			case "not_ca":

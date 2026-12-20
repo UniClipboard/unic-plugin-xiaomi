@@ -35,3 +35,8 @@ During identity verification, `ca_encoding` means the certificate envelope
 or base64 was malformed. `ca_x509` indicates an X.509 parsing error.
 `ca_constraints` means the certificate does not qualify as a CA.
 Do not disable certificate verification to work around these failures.
+
+The authenticated cloud endpoint supplies the sole trust anchor. X.509 v1
+issuers have no extensions. Both local and peer certificates still require
+a two-certificate chain verified by Go. A v3 issuer without basic constraints
+fails with `ca_v3_missing_constraints`. An explicit non-CA issuer is rejected.
