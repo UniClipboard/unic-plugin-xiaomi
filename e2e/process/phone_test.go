@@ -273,7 +273,7 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 		}
 		send(17, msg{}.Data(2, msg{}.Data(1, a.Data(5, b))))
 	}
-	respond(msg{}.Num(1, 5).Data(6, msg{}.Num(2, 48)), false)
+	respond(msg{}.Num(1, 5).Data(6, msg{}.Num(1, 10000)), false)
 	pair := func(b msg) {
 		respond(msg{}.Num(1, 6).Data(7, msg{}.Num(1, 4).Data(2, msg{}.Num(1, 2).Num(2, 4).Data(6, b))), false)
 	}

@@ -212,16 +212,13 @@ func (s *Session) open(i *Identity, p Phone) error {
 		return reason("offer_send")
 	}
 	ack, e := s.read()
-	// The responder can advertise multiple trust modes. Proceed only
-	// with AccountPair, regardless of other bits in the response.
+	// A category-5 response acknowledges the transaction. Only a
+	// successful AccountPair proof can authorize the following session.
 	if e != nil {
 		return reason("offer_read")
 	}
 	if ack.Value(1) != 5 {
 		return reason("offer_category")
-	}
-	if ack.Get(6).Value(2)&16 == 0 {
-		return reason("offer_reply")
 	}
 	did, e := s.authenticate(i, p)
 	if e != nil {
