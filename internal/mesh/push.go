@@ -55,7 +55,7 @@ func (s *Session) respond(i *Identity) error {
 	}
 	cred := Message(plain)
 	key, did, e := i.verify(cred.Get(1), "")
-	if e != nil || i.Peer == "" || did != i.Peer || !ecdsa.VerifyASN1(key, hash(append([]byte(nil), append([]byte(point[:len(point):len(point)]), pub...)...)), cred.Get(2)) {
+	if e != nil || i.Peer == "" || did != i.Peer || !ecdsa.VerifyASN1(key, hash(append(point[:len(point):len(point)], pub...)), cred.Get(2)) {
 		return reason("client_identity")
 	}
 	session, e := recordKey(secret, info.Get(2), nonce)
@@ -160,12 +160,15 @@ func (s *Session) Serve(ctx context.Context, i *Identity, allowed func() bool, s
 		return nil
 	}
 	name := string(a.Get(5).Get(6).Get(4))
-	if name != clipService && name != "pcmanager:universalClipboard" {
+	if name != clipService && name != "pcmanager:universalClipboard" && name != "com.xiaomi.hyperConnect:universalClipboard" {
 		status.Set("connected other_service")
 		return nil
 	}
 	status.Set("connected image_pair")
-	c := &Session{Link: s.Link, tx: a.Value(3), peer: a.Value(1), local: 2, deadline: minTime(p.until, time.Now().Add(6*time.Second))}
+	c := &Session{Link: s.Link, tx: a.Value(3), peer: a.Value(1), local: s.local, deadline: minTime(p.until, time.Now().Add(6*time.Second))}
+	if c.local == 0 {
+		c.local = 2
+	}
 	if e := c.respond(i); e != nil {
 		return e
 	}

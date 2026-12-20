@@ -21,6 +21,7 @@ import (
 const serviceName = "00150323"
 
 type Session struct {
+	listener  *listener
 	Offer     Message
 	local     uint64
 	published *publication
@@ -34,10 +35,13 @@ type Session struct {
 	seen                 map[[12]byte]struct{}
 }
 
-func (i *Identity) hello() Message {
+func (i *Identity) hello(reply bool) Message {
 	now := uint64(time.Now().UnixMilli())
 	dev := Message{}.Text(2, short(i.DID)).Num(3, 1).Text(4, fmt.Sprintf("%X", hash([]byte(i.User))[:2])).Num(5, 14).Text(6, "UniClipboard").Text(8, "0.1.0").Num(9, 262274).Data(10, []byte{13, 1, 16, 0, 0}).Text(11, runtime.GOOS).Data(12, []byte{8, 1}).Num(13, 256).Text(15, runtime.GOOS)
 	body := Message{}.Num(1, now).Data(2, dev).Num(3, 256).Data(6, []byte{8, 128, 2, 42, 0}).Data(6, []byte{8, 128, 64, 42, 0}).Data(7, nil).Data(8, nil)
+	if reply {
+		return Frame(9, Message{}.Data(2, Message{}.Data(2, Message{}.Num(1, now&0xffffffff).Num(2, 2).Data(4, body))))
+	}
 	return Frame(9, Message{}.Data(2, Message{}.Data(2, Message{}.Num(1, now&0xffffffff).Num(2, 1).Data(3, body))))
 }
 
@@ -203,7 +207,7 @@ func Connect(ctx context.Context, i *Identity, p Phone) (*Session, error) {
 }
 
 func (s *Session) open(i *Identity, p Phone, name string, private []byte) error {
-	if s.send(i.hello()) != nil {
+	if s.send(i.hello(false)) != nil {
 		return reason("hello_send")
 	}
 	dev, e := s.read()
@@ -290,7 +294,7 @@ func (s *Session) Send(b []byte) error {
 
 func (s *Session) Poll(i *Identity) ([]byte, error) {
 	if s.published != nil && time.Now().After(s.published.until) {
-		s.published = nil
+		s.clearImage()
 	}
 	if time.Since(s.last) > 45*time.Second {
 		return nil, invalid
@@ -342,7 +346,7 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 		}
 		b, offer := parseClip(plain)
 		if b != nil || offer != nil {
-			s.published = nil
+			s.clearImage()
 		}
 		s.Image = offer
 		return b, nil
@@ -350,8 +354,8 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 	return nil, nil
 }
 
-func (s *Session) Publish(data []byte, kind string) error {
-	s.published = nil
+func (s *Session) Publish(i *Identity, data []byte, kind string) error {
+	s.clearImage()
 	if kind == "text/plain" {
 		return s.Send(data)
 	}
@@ -359,6 +363,9 @@ func (s *Session) Publish(data []byte, kind string) error {
 	code, name := byte(157), "Clipboard.png"
 	if kind == "image/jpeg" {
 		code, name = 155, "Clipboard.jpg"
+	}
+	if s.listen(i) != nil {
+		return reason("image_listener")
 	}
 	s.published = &publication{data, kind, name, s.seq, time.Now().Add(2 * time.Minute)}
 	t := append(Message{0, 2, 32 | s.seq&15, s.seq << 1, code, byte(len(name))}, name...)
