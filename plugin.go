@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.6"
+	Version = "0.1.7"
 )
 const mime = "text/plain"
 
@@ -234,7 +234,7 @@ func (p *Plugin) run(ctx context.Context) {
 					status.Set("disconnected")
 					session.Close()
 				} else {
-					status.Set("failed mesh_handshake connection")
+					status.Fail(err)
 				}
 			}
 		}

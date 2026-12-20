@@ -240,7 +240,7 @@ func (c *cloud) cert(ctx context.Context, method string, payload any) ([]byte, e
 func Enroll(ctx context.Context, status *Status) (identity *Identity, err error) {
 	defer func() {
 		if err != nil {
-			status.fail(err)
+			status.Fail(err)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)

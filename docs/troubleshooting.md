@@ -61,3 +61,13 @@ The resolver suppresses multicast write errors. A separate Lyra PTR query
 checks the default route. If discovery returns no records, `query_denied`
 indicates a denied send and `query_unreachable` indicates an unreachable
 network or host. Check the application's Local Network permission on macOS.
+
+On macOS, if desktop-managed discovery reports `query_unreachable` despite
+Local Network permission, quit the app and start the bundled service with
+`/Applications/UniClipboard.app/Contents/MacOS/unic daemon start`.
+Reopen the desktop app. It can reuse the standalone service. That service
+continues after the app quits. To restore desktop management, quit the app,
+run the bundled `unic daemon stop` and reopen the app.
+
+A `failed mesh_handshake` reason identifies the failed handshake step.
+Discovery succeeded, but clipboard delivery still requires a live session.

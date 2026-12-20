@@ -16,7 +16,7 @@ func (s *Status) Set(value string) {
 		s.last = value
 	}
 }
-func (s *Status) fail(err error) {
+func (s *Status) Fail(err error) {
 	code, ok := err.(reason)
 	if !ok {
 		code = "invalid_response"

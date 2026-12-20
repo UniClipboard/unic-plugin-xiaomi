@@ -122,7 +122,7 @@ func (s *Session) pair(frame Message) (Message, error) {
 func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
 	priv, e := ecdh.P256().GenerateKey(rand.Reader)
 	if e != nil {
-		return "", invalid
+		return "", reason("ephemeral")
 	}
 	pub := priv.PublicKey().Bytes()
 	nonce := random(32)
@@ -132,44 +132,47 @@ func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
 	info := notify.Get(3).Get(1)
 	point := info.Get(5).Get(2)
 	if e != nil || info.Value(1) != 1 || info.Value(3)&16 == 0 || info.Value(4)&8 == 0 || info.Get(5).Value(1) != 1 || len(info.Get(2)) != 32 {
-		return "", invalid
+		return "", reason("notify")
 	}
 	server, e := ecdh.P256().NewPublicKey(point)
 	if e != nil {
-		return "", invalid
+		return "", reason("server_point")
 	}
 	secret, e := priv.ECDH(server)
 	if e != nil {
-		return "", invalid
+		return "", reason("shared_secret")
 	}
 	box := gcm(secret)
 	plain, e := box.Open(nil, nil, notify.Get(3).Get(2), nil)
 	if e != nil {
-		return "", invalid
+		return "", reason("peer_record")
 	}
 	cred := Message(plain)
 	key, did, e := i.verify(cred.Get(1), "1")
-	if e != nil || short(did) != p.ID || i.Peer != "" && i.Peer != did || !ecdsa.VerifyASN1(key, hash(bytes.Join([][]byte{point, pub}, nil)), cred.Get(2)) {
-		return "", invalid
+	if e != nil {
+		return "", e
+	}
+	if short(did) != p.ID || i.Peer != "" && i.Peer != did || !ecdsa.VerifyASN1(key, hash(bytes.Join([][]byte{point, pub}, nil)), cred.Get(2)) {
+		return "", reason("peer_proof")
 	}
 	sig, e := ecdsa.SignASN1(rand.Reader, i.signer, hash(append(pub, point...)))
 	if e != nil {
-		return "", invalid
+		return "", reason("client_signature")
 	}
 	sealed := box.Seal(nil, nil, Message{}.Data(1, i.Leaf).Data(2, sig), nil)
 	finished, e := s.pair(Message{}.Num(1, 3).Data(4, Message{}.Data(1, sealed)))
 	if e != nil {
-		return "", invalid
+		return "", reason("server_finished")
 	}
 	salt, _ := hex.DecodeString("329bfc53393655d75ab0839891a391effaa337f2e0beb573b1f9a3d015576480")
 	sessionKey, e := hkdf.Key(sha256.New, secret, salt, string(append(nonce, info.Get(2)...)), 32)
 	if e != nil {
-		return "", invalid
+		return "", reason("session_key")
 	}
 	s.box = gcm(sessionKey)
 	proof, e := s.box.Open(nil, nil, finished.Get(5).Get(1), nil)
 	if e != nil || subtle.ConstantTimeCompare(proof, append(secret, point...)) != 1 {
-		return "", invalid
+		return "", reason("finished_proof")
 	}
 	return did, nil
 }
@@ -182,50 +185,56 @@ func Connect(ctx context.Context, i *Identity, p Phone) (*Session, error) {
 	s := &Session{Link: l, tx: uint64(binary.BigEndian.Uint32(random(4))&0x7fffffff) | 1, deadline: time.Now().Add(10 * time.Second), seen: make(map[[12]byte]struct{})}
 	if e = s.open(i, p); e != nil {
 		l.Close()
-		return nil, invalid
+		return nil, e
 	}
 	return s, nil
 }
 
 func (s *Session) open(i *Identity, p Phone) error {
 	if s.send(i.hello()) != nil {
-		return invalid
+		return reason("hello_send")
 	}
 	dev, e := s.read()
 	uid := hash([]byte(i.User))
-	if e != nil || string(dev.Get(2)) != p.ID || !strings.EqualFold(string(dev.Get(4)), fmt.Sprintf("%X", uid[:2])) {
-		return invalid
+	if e != nil {
+		return reason("hello_read")
+	}
+	if string(dev.Get(2)) != p.ID {
+		return reason("hello_device")
+	}
+	if !strings.EqualFold(string(dev.Get(4)), fmt.Sprintf("%X", uid[:2])) {
+		return reason("hello_account")
 	}
 	r := random(8)
 	feature := Message{}.Data(1, r).Data(2, hash(append(r, uid...)))
 	offer := Message{}.Num(1, 15000).Num(2, 16).Num(3, 35).Text(4, serviceName).Data(5, feature)
 	if s.announce(Message{}.Num(1, 5).Data(6, offer)) != nil {
-		return invalid
+		return reason("offer_send")
 	}
 	ack, e := s.read()
 	if e != nil || ack.Value(1) != 5 || ack.Get(6).Value(2) != 16 {
-		return invalid
+		return reason("offer_reply")
 	}
 	did, e := s.authenticate(i, p)
 	if e != nil {
-		return invalid
+		return e
 	}
 	req := Message{}.Num(1, 1).Text(2, serviceName).Num(5, 10000).Num(7, 1)
 	if s.announce(Message{}.Num(1, 1).Data(2, req)) != nil {
-		return invalid
+		return reason("service_request")
 	}
 	resp, e := s.read()
 	if e != nil || resp.Value(1) != 2 || resp.Get(3) == nil || resp.Get(3).Value(1) != 0 {
-		return invalid
+		return reason("service_response")
 	}
 	if s.announce(Message{}.Num(1, 3).Data(4, nil)) != nil {
-		return invalid
+		return reason("service_confirm")
 	}
 	if i.Peer == "" {
 		i.Peer = did
 		if i.save() != nil {
 			i.Peer = ""
-			return invalid
+			return reason("peer_save")
 		}
 	}
 	sync, e := i.syncFrame()
