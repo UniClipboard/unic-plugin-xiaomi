@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.12"
+	Version = "0.1.13"
 )
 const mime = "text/plain"
 
@@ -230,7 +230,7 @@ func (p *Plugin) run(ctx context.Context) {
 				if err == nil {
 					delay = time.Second
 					status.Set("connected")
-					p.exchange(ctx, id, session)
+					p.exchange(ctx, id, session, i, &status)
 					status.Set("disconnected")
 					session.Close()
 				} else {
@@ -265,7 +265,7 @@ func (p *Plugin) remember(b []byte, inbound bool) {
 	p.cursor = (p.cursor + 1) % len(p.recent)
 }
 
-func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session) {
+func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *mesh.Identity, status *mesh.Status) {
 	check := time.Now()
 	for ctx.Err() == nil {
 		if time.Since(check) > 5*time.Second {
@@ -285,11 +285,12 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session) {
 				j.host.Report(id, plugin.SyncFailed, nil)
 				return
 			default:
+				status.Set("connected sent_locally")
 				p.remember(j.text, false)
 				j.host.Report(id, plugin.SyncSent, nil)
 			}
 		}
-		b, e := s.Poll()
+		b, e := s.Poll(i)
 		if e != nil {
 			return
 		}
@@ -297,6 +298,11 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session) {
 			continue
 		}
 		p.remember(b, true)
-		_ = p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: mime, Data: b}}})
+		err := p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: mime, Data: b}}})
+		if err != nil {
+			status.Set("connected receive_error")
+		} else {
+			status.Set("connected received")
+		}
 	}
 }

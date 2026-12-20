@@ -321,6 +321,9 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	respond(session.Seal(nil, nil, []byte{8, 2, 26, 2, 24, 1}, nil), true)
 	check(open(ann().Get(5)).Value(1) == 3)
 	check(open(read(41)[2:])[0] == 0)
+	send(41, session.Seal([]byte{1, 1}, nil, msg{0}.Num(1, 1).Data(5, msg{}.Num(1, 1)), nil))
+	replySync := open(read(41)[2:])
+	check(replySync[0] == 0 && replySync[1:].Value(1) == 2 && replySync[1:].Get(6).Get(3).Get(15) != nil)
 	if s.restored {
 		mark("restored")
 	} else if index > 2 {

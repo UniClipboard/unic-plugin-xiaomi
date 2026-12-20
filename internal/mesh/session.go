@@ -36,7 +36,7 @@ func (i *Identity) hello() Message {
 	return Frame(9, Message{}.Data(2, Message{}.Data(2, Message{}.Num(1, now&0xffffffff).Num(2, 1).Data(3, body))))
 }
 
-func (i *Identity) syncFrame() (Message, error) {
+func (i *Identity) syncFrame(reply bool) (Message, error) {
 	nonce := random(32)
 	sig, e := ecdsa.SignASN1(rand.Reader, i.signer, hash(nonce))
 	if e != nil {
@@ -54,6 +54,9 @@ func (i *Identity) syncFrame() (Message, error) {
 		dev = dev.Data(14, Message{}.Text(1, "universalClipboard").Text(2, app).Num(4, 1))
 	}
 	dev = dev.Data(15, group).Num(16, 1).Num(18, 16383).Text(19, "cn").Text(20, "PC").Text(23, did).Text(24, "PC").Num(26, 1).Num(27, 1).Num(28, 1).Num(29, 1).Text(32, i.UUID).Num(33, 1000).Text(34, runtime.GOOS).Text(37, "UniClipboard").Text(39, i.User).Num(40, 1)
+	if reply {
+		return Message{0}.Num(1, 2).Data(6, Message{}.Num(1, 1).Num(2, 1).Data(3, dev)), nil
+	}
 	return Message{0}.Num(1, 1).Data(5, Message{}.Num(1, 1).Data(2, dev)), nil
 }
 
@@ -245,7 +248,7 @@ func (s *Session) open(i *Identity, p Phone) error {
 			return reason("peer_save")
 		}
 	}
-	sync, e := i.syncFrame()
+	sync, e := i.syncFrame(false)
 	if e != nil {
 		return invalid
 	}
@@ -272,7 +275,7 @@ func (s *Session) Send(b []byte) error {
 	return s.write(Clipboard(s.seq, b))
 }
 
-func (s *Session) Poll() ([]byte, error) {
+func (s *Session) Poll(i *Identity) ([]byte, error) {
 	if time.Since(s.last) > 45*time.Second {
 		return nil, invalid
 	}
@@ -313,6 +316,13 @@ func (s *Session) Poll() ([]byte, error) {
 		}
 		s.seen[nonce] = struct{}{}
 		s.last = time.Now()
+		if len(plain) > 1 && plain[0] == 0 && Message(plain[1:]).Value(1) == 1 {
+			reply, err := i.syncFrame(true)
+			if err != nil {
+				return nil, err
+			}
+			return nil, s.write(reply)
+		}
 		return Plain(plain), nil
 	}
 	return nil, nil
