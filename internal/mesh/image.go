@@ -83,7 +83,13 @@ func (s *Session) Pull(ctx context.Context, i *Identity, o ImageOffer) ([]byte, 
 		if e != nil || b == nil {
 			return nil, "", reason("port_timeout")
 		}
-		if b[0] != 41 || len(b) < 34 || b[5] == 0 {
+		if b[0] == 17 {
+			return nil, "", reason("port_closed")
+		}
+		if b[0] == 41 && (len(b) < 34 || b[5] == 0) {
+			return nil, "", reason("port_plain")
+		}
+		if b[0] != 41 {
 			continue
 		}
 		data, e := primary.box.Open(nil, nil, b[6:], nil)
