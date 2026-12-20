@@ -30,3 +30,8 @@ It contains local stage and reason codes only, including HTTP status numbers.
 - `discovering` and `mesh_handshake` precede a connection.
 - `connected` means an authenticated Mesh session opened. It does not
   confirm clipboard delivery.
+
+During identity verification, `ca_encoding` means the certificate envelope
+or base64 was malformed. `ca_x509` indicates an X.509 parsing error.
+`ca_constraints` means the certificate does not qualify as a CA.
+Do not disable certificate verification to work around these failures.

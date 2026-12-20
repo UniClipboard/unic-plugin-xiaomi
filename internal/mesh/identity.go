@@ -1,6 +1,7 @@
 package mesh
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdsa"
@@ -55,10 +56,23 @@ func subject(user, did, kind string) string {
 }
 
 func certificate(data []byte) (*x509.Certificate, error) {
-	if p, _ := pem.Decode(data); p != nil {
-		data = p.Bytes
+	// The cloud can return a compact PEM envelope. Only whitespace
+	// between the certificate delimiters is insignificant.
+	const begin = "-----BEGIN CERTIFICATE-----"
+	const end = "-----END CERTIFICATE-----"
+	if len(data) > 0 && data[0] == 0x30 {
+		return x509.ParseCertificate(data)
 	}
-	return x509.ParseCertificate(data)
+	text := bytes.TrimSpace(data)
+	if len(text) < len(begin)+len(end) || !bytes.HasPrefix(text, []byte(begin)) || !bytes.HasSuffix(text, []byte(end)) {
+		return nil, invalid
+	}
+	body := bytes.Join(bytes.Fields(text[len(begin):len(text)-len(end)]), nil)
+	der, e := b64.DecodeString(string(body))
+	if e != nil {
+		return nil, invalid
+	}
+	return x509.ParseCertificate(der)
 }
 
 func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, error) {
@@ -80,11 +94,26 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 
 func (i *Identity) validate() error {
 	ca, e := certificate(i.CA)
-	if e != nil || !ca.IsCA || i.User == "" || i.UUID == "" || i.Peer != "" && short(i.Peer) == "" {
-		return reason("ca")
+	if e == invalid {
+		return reason("ca_encoding")
+	}
+	if e != nil {
+		return reason("ca_x509")
+	}
+	if !ca.IsCA {
+		return reason("ca_constraints")
+	}
+	if i.User == "" || i.UUID == "" || i.Peer != "" && short(i.Peer) == "" {
+		return reason("metadata")
 	}
 	i.roots = x509.NewCertPool()
 	i.roots.AddCert(ca)
+	// Mesh peers expect conventional line-wrapped PEM.
+	leaf, err := certificate(i.Leaf)
+	if err != nil {
+		return reason("leaf_parse")
+	}
+	i.Leaf = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})
 	key, did, e := i.verify(i.Leaf, "14")
 	if e != nil {
 		return e

@@ -140,7 +140,16 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 			der = s.issue(csr.Subject, csr.PublicKey)
 		}
-		reply := must(json.Marshal(map[string]any{"code": 0, "result": map[string]string{"cert": string(cert(der))}}))
+		payload := strings.ReplaceAll(string(cert(der)), "\n", "")
+		if strings.HasSuffix(r.URL.Path, "/lv2Cert") {
+			switch failure {
+			case "bad_ca":
+				payload = "-----BEGIN CERTIFICATE-----invalid!-----END CERTIFICATE-----"
+			case "not_ca":
+				payload = string(cert(s.issue(pkix.Name{CommonName: "test"}, &s.key.PublicKey)))
+			}
+		}
+		reply := must(json.Marshal(map[string]any{"code": 0, "result": map[string]string{"cert": payload}}))
 		data = enc.EncodeToString(g.Seal(nil, nil, reply, nil))
 	}
 	return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(data))}, nil

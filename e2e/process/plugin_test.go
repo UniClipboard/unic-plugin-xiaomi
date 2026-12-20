@@ -202,11 +202,13 @@ func awaitStatus(t *testing.T, dir, want string) {
 }
 func TestLoginDiagnostics(t *testing.T) {
 	for mode, want := range map[string]string{
-		"token": "failed service_token missing_token",
-		"cert":  "failed identity_verify subject",
-		"http":  "failed ca_request http_403",
-		"poll":  "failed qr_confirm rejected",
-		"save":  "failed identity_save write",
+		"bad_ca": "failed identity_verify ca_encoding",
+		"not_ca": "failed identity_verify ca_constraints",
+		"token":  "failed service_token missing_token",
+		"cert":   "failed identity_verify subject",
+		"http":   "failed ca_request http_403",
+		"poll":   "failed qr_confirm rejected",
+		"save":   "failed identity_save write",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			dir := must(filepath.EvalSymlinks(t.TempDir()))
