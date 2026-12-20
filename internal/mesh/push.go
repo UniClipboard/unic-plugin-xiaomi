@@ -19,7 +19,19 @@ func (s *Session) respond(i *Identity) error {
 	a, e := s.read()
 	frame := a.Get(7).Get(2).Get(6)
 	info := frame.Get(2).Get(1)
-	if e != nil || a.Value(1) != 6 || frame.Value(1) != 1 || info.Value(1) != 1 || info.Value(3)&16 == 0 || info.Value(4)&8 == 0 || info.Get(5).Value(1) != 1 || len(info.Get(2)) != 32 {
+	if e != nil {
+		return reason("pair_timeout")
+	}
+	if a.Value(1) != 6 {
+		return reason("pair_category")
+	}
+	if a.Get(7).Value(1) != 4 {
+		return reason("pair_method")
+	}
+	if frame.Value(1) != 1 {
+		return reason("pair_frame")
+	}
+	if info.Value(1) != 1 || info.Value(3)&16 == 0 || info.Value(4)&8 == 0 || info.Get(5).Value(1) != 1 || len(info.Get(2)) != 32 {
 		return reason("client_notify")
 	}
 	point := info.Get(5).Get(2)
@@ -164,7 +176,11 @@ func (s *Session) Serve(ctx context.Context, i *Identity, allowed func() bool, s
 		status.Set("connected other_service")
 		return nil
 	}
-	status.Set("connected image_pair")
+	if s.local == 1 {
+		status.Set("connected image_link_pair")
+	} else {
+		status.Set("connected image_pair")
+	}
 	c := &Session{Link: s.Link, tx: a.Value(3), peer: a.Value(1), local: s.local, deadline: minTime(p.until, time.Now().Add(6*time.Second))}
 	if c.local == 0 {
 		c.local = 2
