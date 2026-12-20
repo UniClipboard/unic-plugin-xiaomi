@@ -22,6 +22,8 @@ const serviceName = "00150323"
 
 type Session struct {
 	*Link
+	phone                Phone
+	Image                *ImageOffer
 	tx, peer             uint64
 	box                  cipher.AEAD
 	deadline, last, ping time.Time
@@ -188,15 +190,15 @@ func Connect(ctx context.Context, i *Identity, p Phone) (*Session, error) {
 	if e != nil {
 		return nil, e
 	}
-	s := &Session{Link: l, tx: uint64(binary.BigEndian.Uint32(random(4))&0x7fffffff) | 1, deadline: time.Now().Add(10 * time.Second), seen: make(map[[12]byte]struct{})}
-	if e = s.open(i, p); e != nil {
+	s := &Session{phone: p, Link: l, tx: uint64(binary.BigEndian.Uint32(random(4))&0x7fffffff) | 1, deadline: time.Now().Add(10 * time.Second), seen: make(map[[12]byte]struct{})}
+	if e = s.open(i, p, serviceName, nil); e != nil {
 		l.Close()
 		return nil, e
 	}
 	return s, nil
 }
 
-func (s *Session) open(i *Identity, p Phone) error {
+func (s *Session) open(i *Identity, p Phone, name string, private []byte) error {
 	if s.send(i.hello()) != nil {
 		return reason("hello_send")
 	}
@@ -213,7 +215,7 @@ func (s *Session) open(i *Identity, p Phone) error {
 	}
 	r := random(8)
 	feature := Message{}.Data(1, r).Data(2, hash(append(r, uid...)))
-	offer := Message{}.Num(1, 15000).Num(2, 16).Num(3, 35).Text(4, serviceName).Data(5, feature)
+	offer := Message{}.Num(1, 15000).Num(2, 16).Num(3, 35).Text(4, name).Data(5, feature)
 	if s.announce(Message{}.Num(1, 5).Data(6, offer)) != nil {
 		return reason("offer_send")
 	}
@@ -230,7 +232,11 @@ func (s *Session) open(i *Identity, p Phone) error {
 	if e != nil {
 		return e
 	}
-	req := Message{}.Num(1, 1).Text(2, serviceName).Num(5, 10000).Num(7, 1)
+	req := Message{}.Num(1, 1).Text(2, name)
+	if private != nil {
+		req = req.Data(3, private).Num(4, 1)
+	}
+	req = req.Num(5, 10000).Num(7, 1)
 	if s.announce(Message{}.Num(1, 1).Data(2, req)) != nil {
 		return reason("service_request")
 	}
@@ -240,6 +246,9 @@ func (s *Session) open(i *Identity, p Phone) error {
 	}
 	if s.announce(Message{}.Num(1, 3).Data(4, nil)) != nil {
 		return reason("service_confirm")
+	}
+	if private != nil {
+		return nil
 	}
 	if i.Peer == "" {
 		i.Peer, i.PeerAdvert = did, p.ID
@@ -323,7 +332,9 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 			}
 			return nil, s.write(reply)
 		}
-		return Plain(plain), nil
+		b, offer := parseClip(plain)
+		s.Image = offer
+		return b, nil
 	}
 	return nil, nil
 }

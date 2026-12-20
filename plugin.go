@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.13"
+	Version = "0.1.14"
 )
 const mime = "text/plain"
 
@@ -294,11 +294,31 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 		if e != nil {
 			return
 		}
+		kind := mime
+		if offer := s.Image; offer != nil {
+			s.Image = nil
+			ok, err := p.recv.AuthorizeChannel(ctx, id, offer.MIME)
+			if err != nil || !ok {
+				status.Set("connected image_denied")
+				continue
+			}
+			status.Set("connected image_pull")
+			b, kind, e = s.Pull(ctx, i, *offer)
+			if e != nil {
+				status.Fail(e)
+				continue
+			}
+			ok, err = p.recv.AuthorizeChannel(ctx, id, kind)
+			if err != nil || !ok {
+				status.Set("connected image_denied")
+				continue
+			}
+		}
 		if b == nil || p.echo(b, true) || p.channel(ctx) != id {
 			continue
 		}
 		p.remember(b, true)
-		err := p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: mime, Data: b}}})
+		err := p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: kind, Data: b}}})
 		if err != nil {
 			status.Set("connected receive_error")
 		} else {

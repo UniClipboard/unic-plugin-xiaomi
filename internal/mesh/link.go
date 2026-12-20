@@ -54,6 +54,13 @@ func (l *Link) send(b []byte) error {
 }
 
 func (l *Link) next(deadline time.Time) (Message, error) {
+	b, e := l.raw(deadline)
+	if b != nil && (b[1] != 4 || int(binary.BigEndian.Uint16(b[2:])) != len(b) || len(b) > 16384) {
+		return nil, invalid
+	}
+	return b, e
+}
+func (l *Link) raw(deadline time.Time) (Message, error) {
 	var datagram [4096]byte
 	for time.Now().Before(deadline) {
 		l.k.Update()
@@ -61,11 +68,11 @@ func (l *Link) next(deadline time.Time) (Message, error) {
 			return nil, invalid
 		}
 		if n := l.k.PeekSize(); n >= 0 {
-			if n < 4 || n > 16384 {
+			if n < 4 || n > 65535 {
 				return nil, invalid
 			}
 			b := make(Message, n)
-			if l.k.Recv(b) != n || b[1] != 4 || int(binary.BigEndian.Uint16(b[2:])) != n {
+			if l.k.Recv(b) != n {
 				return nil, invalid
 			}
 			return b, nil
