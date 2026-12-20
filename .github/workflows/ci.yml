@@ -1,4 +1,4 @@
-name: Template CI
+name: CI
 
 on:
   push:
@@ -8,49 +8,12 @@ permissions:
   contents: read
 
 jobs:
-  verify-templates:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go/go.mod
+          go-version-file: go.mod
           cache: true
-          cache-dependency-path: go/go.sum
-      - name: Verify Go and Lua templates
-        run: (cd go && sh scripts/verify.sh)
-      - name: Smoke-test init.sh (Go mode)
-        run: |
-          tmp=$(mktemp -d)
-          cp -R . "$tmp/repo"
-          rm -rf "$tmp/repo/.git"
-          (
-            cd "$tmp/repo"
-            sh scripts/init.sh \
-              --lang go \
-              --id acme.smoke \
-              --slug smoke \
-              --name "Smoke Plugin" \
-              --module github.com/acme/unic-plugin-smoke
-            sh scripts/verify.sh
-          )
-      - name: Smoke-test init.sh (Lua mode)
-        run: |
-          tmp=$(mktemp -d)
-          cp -R . "$tmp/repo"
-          rm -rf "$tmp/repo/.git"
-          (
-            cd "$tmp/repo"
-            sh scripts/init.sh \
-              --lang lua \
-              --id acme.smoke \
-              --slug smoke \
-              --name "Smoke Lua Plugin"
-            test -f spec.toml
-            test -f main.lua
-            test -f settings.schema.json
-            test -f .github/workflows/ci.yml
-            test -f .github/workflows/release.yml
-            test ! -d go
-            test ! -d lua
-          )
+      - run: sh scripts/verify.sh
