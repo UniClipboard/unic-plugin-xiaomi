@@ -1,0 +1,302 @@
+package mesh
+
+import (
+	"bytes"
+	"context"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const serviceName = "00150323"
+
+type Session struct {
+	*Link
+	tx, peer             uint64
+	box                  cipher.AEAD
+	deadline, last, ping time.Time
+	seq                  byte
+	seen                 map[[12]byte]struct{}
+}
+
+func (i *Identity) hello() Message {
+	now := uint64(time.Now().UnixMilli())
+	dev := Message{}.Text(2, short(i.DID)).Num(3, 1).Text(4, fmt.Sprintf("%X", hash([]byte(i.User))[:2])).Num(5, 14).Text(6, "UniClipboard").Text(8, "0.1.0").Num(9, 262274).Data(10, []byte{13, 1, 16, 0, 0}).Text(11, runtime.GOOS).Data(12, []byte{8, 1}).Num(13, 256).Text(15, runtime.GOOS)
+	body := Message{}.Num(1, now).Data(2, dev).Num(3, 256).Data(6, []byte{8, 128, 2, 42, 0}).Data(6, []byte{8, 128, 64, 42, 0}).Data(7, nil).Data(8, nil)
+	return Frame(9, Message{}.Data(2, Message{}.Data(2, Message{}.Num(1, now&0xffffffff).Num(2, 1).Data(3, body))))
+}
+
+func (i *Identity) syncFrame() (Message, error) {
+	nonce := random(32)
+	sig, e := ecdsa.SignASN1(rand.Reader, i.signer, hash(nonce))
+	if e != nil {
+		return nil, invalid
+	}
+	leaf, e := certificate(i.Leaf)
+	if e != nil {
+		return nil, invalid
+	}
+	cred := Message{}.Data(1, nonce).Data(2, leaf.Raw).Data(3, sig)
+	group := Message{}.Num(1, 1).Data(3, Message{}.Num(1, 3).Data(4, cred))
+	did := short(i.DID)
+	dev := Message{}.Text(1, "UniClipboard").Num(2, 14).Text(3, did+strings.Repeat("0", 56)).Text(4, fmt.Sprintf("%X", hash([]byte(i.User)))).Num(10, 1).Text(12, "6.0.456.10.fullCnRelease.0905162")
+	for _, app := range []string{"com.milink.service", "pcmanager"} {
+		dev = dev.Data(14, Message{}.Text(1, "universalClipboard").Text(2, app).Num(4, 1))
+	}
+	dev = dev.Data(15, group).Num(16, 1).Num(18, 16383).Text(19, "cn").Text(20, "PC").Text(23, did).Text(24, "PC").Num(26, 1).Num(27, 1).Num(28, 1).Num(29, 1).Text(32, i.UUID).Num(33, 1000).Text(34, runtime.GOOS).Text(37, "UniClipboard").Text(39, i.User).Num(40, 1)
+	return Message{0}.Num(1, 1).Data(5, Message{}.Num(1, 1).Data(2, dev)), nil
+}
+
+func (s *Session) read() (Message, error) {
+	for {
+		b, e := s.next(s.deadline)
+		if e != nil || b == nil {
+			return nil, invalid
+		}
+		if b[0] == 9 {
+			inner := b[4:].Get(2).Get(2)
+			if inner.Value(2) == 4 {
+				if c := inner.Get(6); c.Value(2) == 1 && s.keepalive(c.Value(1)) != nil {
+					return nil, invalid
+				}
+				continue
+			}
+			if s.peer == 0 && inner.Value(2) == 2 {
+				return inner.Get(4).Get(2), nil
+			}
+		}
+		if b[0] != 17 {
+			continue
+		}
+		a := b[4:].Get(2).Get(1)
+		if a.Value(3) != s.tx || a.Value(2) != 1 || a.Value(1) == 0 || a.Value(1) > 255 || s.peer != 0 && s.peer != a.Value(1) {
+			continue
+		}
+		s.peer = a.Value(1)
+		if s.box != nil {
+			if a.Value(4) != 1 {
+				return nil, invalid
+			}
+			return s.box.Open(nil, nil, a.Get(5), nil)
+		}
+		return a.Get(5), nil
+	}
+}
+
+func (s *Session) announce(payload Message) error {
+	b := Message{}.Num(1, 1)
+	if s.peer != 0 {
+		b = b.Num(2, s.peer)
+	}
+	b = b.Num(3, s.tx)
+	if s.box != nil {
+		b = b.Num(4, 1)
+		payload = s.box.Seal(nil, nil, payload, nil)
+	}
+	return s.send(Frame(17, Message{}.Data(2, Message{}.Data(1, b.Data(5, payload)))))
+}
+
+func (s *Session) pair(frame Message) (Message, error) {
+	auth := Message{}.Num(1, 2).Num(2, 4).Data(6, frame)
+	if s.announce(Message{}.Num(1, 6).Data(7, Message{}.Num(1, 4).Data(2, auth))) != nil {
+		return nil, invalid
+	}
+	reply, e := s.read()
+	r := reply.Get(7).Get(2).Get(6)
+	if e != nil || reply.Value(1) != 6 || r.Value(1) != frame.Value(1)+1 {
+		return nil, invalid
+	}
+	return r, nil
+}
+
+func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
+	priv, e := ecdh.P256().GenerateKey(rand.Reader)
+	if e != nil {
+		return "", invalid
+	}
+	pub := priv.PublicKey().Bytes()
+	nonce := random(32)
+	suite := Message{}.Num(1, 1).Data(2, nonce).Num(3, 16).Num(4, 8).Data(5, Message{}.Num(1, 1).Data(2, pub))
+	flag := Message{}.Num(1, 1)
+	notify, e := s.pair(Message{}.Num(1, 1).Data(2, Message{}.Data(1, suite).Data(2, flag).Data(3, flag)))
+	info := notify.Get(3).Get(1)
+	point := info.Get(5).Get(2)
+	if e != nil || info.Value(1) != 1 || info.Value(3)&16 == 0 || info.Value(4)&8 == 0 || info.Get(5).Value(1) != 1 || len(info.Get(2)) != 32 {
+		return "", invalid
+	}
+	server, e := ecdh.P256().NewPublicKey(point)
+	if e != nil {
+		return "", invalid
+	}
+	secret, e := priv.ECDH(server)
+	if e != nil {
+		return "", invalid
+	}
+	box := gcm(secret)
+	plain, e := box.Open(nil, nil, notify.Get(3).Get(2), nil)
+	if e != nil {
+		return "", invalid
+	}
+	cred := Message(plain)
+	key, did, e := i.verify(cred.Get(1), "1")
+	if e != nil || short(did) != p.ID || i.Peer != "" && i.Peer != did || !ecdsa.VerifyASN1(key, hash(bytes.Join([][]byte{point, pub}, nil)), cred.Get(2)) {
+		return "", invalid
+	}
+	sig, e := ecdsa.SignASN1(rand.Reader, i.signer, hash(append(pub, point...)))
+	if e != nil {
+		return "", invalid
+	}
+	sealed := box.Seal(nil, nil, Message{}.Data(1, i.Leaf).Data(2, sig), nil)
+	finished, e := s.pair(Message{}.Num(1, 3).Data(4, Message{}.Data(1, sealed)))
+	if e != nil {
+		return "", invalid
+	}
+	salt, _ := hex.DecodeString("329bfc53393655d75ab0839891a391effaa337f2e0beb573b1f9a3d015576480")
+	sessionKey, e := hkdf.Key(sha256.New, secret, salt, string(append(nonce, info.Get(2)...)), 32)
+	if e != nil {
+		return "", invalid
+	}
+	s.box = gcm(sessionKey)
+	proof, e := s.box.Open(nil, nil, finished.Get(5).Get(1), nil)
+	if e != nil || subtle.ConstantTimeCompare(proof, append(secret, point...)) != 1 {
+		return "", invalid
+	}
+	return did, nil
+}
+
+func Connect(ctx context.Context, i *Identity, p Phone) (*Session, error) {
+	l, e := Dial(ctx, p)
+	if e != nil {
+		return nil, e
+	}
+	s := &Session{Link: l, tx: uint64(binary.BigEndian.Uint32(random(4))&0x7fffffff) | 1, deadline: time.Now().Add(10 * time.Second), seen: make(map[[12]byte]struct{})}
+	if e = s.open(i, p); e != nil {
+		l.Close()
+		return nil, invalid
+	}
+	return s, nil
+}
+
+func (s *Session) open(i *Identity, p Phone) error {
+	if s.send(i.hello()) != nil {
+		return invalid
+	}
+	dev, e := s.read()
+	uid := hash([]byte(i.User))
+	if e != nil || string(dev.Get(2)) != p.ID || !strings.EqualFold(string(dev.Get(4)), fmt.Sprintf("%X", uid[:2])) {
+		return invalid
+	}
+	r := random(8)
+	feature := Message{}.Data(1, r).Data(2, hash(append(r, uid...)))
+	offer := Message{}.Num(1, 15000).Num(2, 16).Num(3, 35).Text(4, serviceName).Data(5, feature)
+	if s.announce(Message{}.Num(1, 5).Data(6, offer)) != nil {
+		return invalid
+	}
+	ack, e := s.read()
+	if e != nil || ack.Value(1) != 5 || ack.Get(6).Value(2) != 16 {
+		return invalid
+	}
+	did, e := s.authenticate(i, p)
+	if e != nil {
+		return invalid
+	}
+	req := Message{}.Num(1, 1).Text(2, serviceName).Num(5, 10000).Num(7, 1)
+	if s.announce(Message{}.Num(1, 1).Data(2, req)) != nil {
+		return invalid
+	}
+	resp, e := s.read()
+	if e != nil || resp.Value(1) != 2 || resp.Get(3) == nil || resp.Get(3).Value(1) != 0 {
+		return invalid
+	}
+	if s.announce(Message{}.Num(1, 3).Data(4, nil)) != nil {
+		return invalid
+	}
+	if i.Peer == "" {
+		i.Peer = did
+		if i.save() != nil {
+			i.Peer = ""
+			return invalid
+		}
+	}
+	sync, e := i.syncFrame()
+	if e != nil {
+		return invalid
+	}
+	s.last = time.Now()
+	s.ping = s.last
+	return s.write(sync)
+}
+
+func (s *Session) write(b []byte) error {
+	if len(s.seen) >= 8192 {
+		return invalid
+	}
+	record := s.box.Seal([]byte{byte(s.peer), 1}, nil, b, nil)
+	// Both directions share a record key. Reject reflected ciphertext too.
+	s.seen[[12]byte(record[2:14])] = struct{}{}
+	return s.send(Frame(41, record))
+}
+
+func (s *Session) Send(b []byte) error {
+	if !Valid(b) {
+		return invalid
+	}
+	s.seq = (s.seq + 1) & 127
+	return s.write(Clipboard(s.seq, b))
+}
+
+func (s *Session) Poll() ([]byte, error) {
+	if time.Since(s.last) > 45*time.Second {
+		return nil, invalid
+	}
+	if time.Since(s.ping) > 15*time.Second {
+		s.ping = time.Now()
+		if s.keepalive(0) != nil {
+			return nil, invalid
+		}
+	}
+	b, e := s.next(time.Now().Add(100 * time.Millisecond))
+	if e != nil || b == nil {
+		return nil, e
+	}
+	switch b[0] {
+	case 9:
+		c := b[4:].Get(2).Get(2)
+		if c.Value(2) == 4 || c.Value(2) == 5 {
+			s.last = time.Now()
+			if q := c.Get(6); q.Value(2) == 1 {
+				return nil, s.keepalive(q.Value(1))
+			}
+		}
+	case 17:
+		if b[4:].Get(2).Get(1).Value(3) == s.tx {
+			return nil, invalid
+		}
+	case 41:
+		if len(b) < 34 || b[4] != 1 || b[5] != 1 {
+			return nil, nil
+		}
+		nonce := [12]byte(b[6:18])
+		if _, ok := s.seen[nonce]; ok {
+			return nil, nil
+		}
+		plain, e := s.box.Open(nil, nil, b[6:], nil)
+		if e != nil || len(s.seen) >= 8192 {
+			return nil, invalid
+		}
+		s.seen[nonce] = struct{}{}
+		s.last = time.Now()
+		return Plain(plain), nil
+	}
+	return nil, nil
+}

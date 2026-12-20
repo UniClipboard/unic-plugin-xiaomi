@@ -1,0 +1,89 @@
+package mesh
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/grandcat/zeroconf"
+)
+
+type Phone struct {
+	ID   string
+	Addr *net.UDPAddr
+}
+
+func (i *Identity) Advert(data string, ip net.IP) (Phone, error) {
+	b, e := b64.DecodeString(data)
+	if e != nil || len(b) < 9 || !bytes.Equal(b[:3], []byte{2, 65, 1}) || !bytes.Equal(b[7:9], hash([]byte(i.User))[:2]) {
+		return Phone{}, invalid
+	}
+	id := fmt.Sprintf("%X", b[3:7])
+	if i.Peer != "" && short(i.Peer) != id {
+		return Phone{}, invalid
+	}
+	var port int
+	for b = b[9:]; len(b) > 0; {
+		if len(b) < 2 || int(b[1])+2 > len(b) {
+			return Phone{}, invalid
+		}
+		tag, n := b[0], int(b[1])
+		v := b[2 : n+2]
+		b = b[n+2:]
+		if tag == 0 && n == 0 {
+			break
+		}
+		if tag == 10 {
+			if n != 3 || v[0] != 1 || port != 0 {
+				return Phone{}, invalid
+			}
+			port = int(binary.BigEndian.Uint16(v[1:]))
+		}
+	}
+	if port == 0 {
+		return Phone{}, invalid
+	}
+	return Phone{id, &net.UDPAddr{IP: ip, Port: port}}, nil
+}
+
+func Discover(ctx context.Context, i *Identity) (Phone, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	resolver, e := zeroconf.NewResolver(zeroconf.SelectIPTraffic(zeroconf.IPv4))
+	if e != nil {
+		return Phone{}, invalid
+	}
+	entries := make(chan *zeroconf.ServiceEntry, 16)
+	if resolver.Browse(ctx, "_lyra-mdns._udp", "local.", entries) != nil {
+		return Phone{}, invalid
+	}
+	var found Phone
+	ambiguous := false
+	for entry := range entries {
+		for _, ip := range entry.AddrIPv4 {
+			if !ip.IsPrivate() && !ip.IsLinkLocalUnicast() {
+				continue
+			}
+			for _, txt := range entry.Text {
+				if value, ok := strings.CutPrefix(txt, "AppData="); ok {
+					p, e := i.Advert(value, ip)
+					if e != nil || !strings.EqualFold(entry.Instance, p.ID) {
+						continue
+					}
+					if found.ID != "" && found.ID != p.ID {
+						ambiguous = true
+					}
+					found = p
+				}
+			}
+		}
+	}
+	if ambiguous || found.ID == "" {
+		return Phone{}, invalid
+	}
+	return found, nil
+}
