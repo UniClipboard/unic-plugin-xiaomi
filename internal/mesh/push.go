@@ -17,20 +17,29 @@ func (s *Session) respond(i *Identity) error {
 		return invalid
 	}
 	a, e := s.read()
-	frame := a.Get(7).Get(2).Get(6)
-	info := frame.Get(2).Get(1)
 	if e != nil {
 		return reason("pair_timeout")
 	}
 	if a.Value(1) != 6 {
 		return reason("pair_category")
 	}
-	if a.Get(7).Value(1) != 4 {
+	// The wrapper is not the authentication method. Read the nested
+	// HandshakeFrame and require AccountPair before processing key material.
+	auth := a.Get(7).Get(2)
+	if auth.Value(1) != 2 && auth.Value(1) != 6 {
+		return reason("pair_type")
+	}
+	if auth.Value(2) == 1 {
+		return reason("pair_status")
+	}
+	if auth.Value(2) != 4 {
 		return reason("pair_method")
 	}
+	frame := auth.Get(6)
 	if frame.Value(1) != 1 {
 		return reason("pair_frame")
 	}
+	info := frame.Get(2).Get(1)
 	if info.Value(1) != 1 || info.Value(3)&16 == 0 || info.Value(4)&8 == 0 || info.Get(5).Value(1) != 1 || len(info.Get(2)) != 32 {
 		return reason("client_notify")
 	}
