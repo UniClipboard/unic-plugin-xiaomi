@@ -92,7 +92,7 @@ func parseClip(b Message) ([]byte, *ImageOffer) {
 		if id == 2 && n == 2 && base[0]&1 == 0 && (base[1] == 236 || base[1] == 189) && Valid(t[:l]) {
 			return t[:l], nil
 		}
-		if id == 2 && n == 2 && base[0]&1 == 1 {
+		if id == 2 && n == 2 {
 			var mime string
 			switch base[1] {
 			case 155:
