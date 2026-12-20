@@ -14,5 +14,8 @@ default_channel = "HyperOS"
 settings_schema = "settings.schema.json"
 settings_sha256 = "b1f54be73e6956d7f49d652ce4ded8601acb27cbedfded35656842f4278434d4"
 name = "Xiaomi HyperOS"
-summary = "Exchange short text and receive PNG or JPEG images from one HyperOS phone."
+summary = "Sync only short text and PNG or JPEG images with one HyperOS phone. Files and folders are unsupported."
 management = [{ id = "login", label = "Xiaomi QR sign-in" }]
+
+[i18n.zh]
+summary = "仅与一台 HyperOS 手机同步短文本和 PNG 或 JPEG 图片。不支持文件和文件夹同步。"

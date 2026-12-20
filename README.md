@@ -1,6 +1,11 @@
 # Xiaomi HyperOS for UniClipboard
 
-Experimental external Go sync backend for one same-account phone. It uses
+This backend syncs only short text and PNG or JPEG images with one same-account
+HyperOS phone. It does not transfer files or folders. You can turn off file
+and folder sync for this instance in Desktop. An eligible single image file
+can still sync as an image under the image policy.
+
+This experimental external Go backend uses
 the built-in HyperOS interconnect service and the China-region Xiaomi account
 endpoints. The desktop binary runs without CGO, Rust or an official desktop client.
 This independent project has no affiliation with Xiaomi.
