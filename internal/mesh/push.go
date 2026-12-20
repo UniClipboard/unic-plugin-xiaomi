@@ -9,6 +9,49 @@ import (
 	"time"
 )
 
+// Like mi-connect-lite's WaitingStatus, decline an unavailable cached
+// session with status 203. Keep the original transaction and deadline.
+// Only a fresh AccountPair can authorize a clipboard stream.
+func (s *Session) clientNotify() (Message, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		a, e := s.read()
+		if e != nil {
+			if attempt > 0 {
+				return nil, reason("pair_retry_timeout")
+			}
+			return nil, reason("pair_timeout")
+		}
+		if a.Value(1) != 6 {
+			return nil, reason("pair_category")
+		}
+		auth := a.Get(7).Get(2)
+		if len(auth) == 0 {
+			return nil, reason("pair_empty")
+		}
+		kind, method := auth.Value(1), auth.Value(2)
+		if kind == 2 || kind == 6 {
+			if method == 4 {
+				return auth.Get(6), nil
+			}
+			if method == 1 {
+				return nil, reason("pair_status")
+			}
+		}
+		if kind == 5 && method == 6 {
+			return nil, reason("pair_key_only")
+		}
+		if attempt > 0 {
+			return nil, reason("pair_retry_rejected")
+		}
+		status := Message{}.Num(1, 203).Text(2, "device not logged in")
+		reply := Message{}.Num(1, 6).Num(2, 1).Data(3, status)
+		if s.announce(Message{}.Num(1, 6).Data(7, Message{}.Num(1, 4).Data(2, reply))) != nil {
+			return nil, reason("pair_retry_send")
+		}
+	}
+	return nil, invalid
+}
+
 func (s *Session) respond(i *Identity) error {
 	r := random(8)
 	feature := Message{}.Data(1, r).Data(2, hash(append(r, hash([]byte(i.User))...)))
@@ -16,26 +59,11 @@ func (s *Session) respond(i *Identity) error {
 	if s.announce(Message{}.Num(1, 5).Data(6, ack)) != nil {
 		return invalid
 	}
-	a, e := s.read()
+	frame, e := s.clientNotify()
 	if e != nil {
-		return reason("pair_timeout")
+		return e
 	}
-	if a.Value(1) != 6 {
-		return reason("pair_category")
-	}
-	// The wrapper is not the authentication method. Read the nested
-	// HandshakeFrame and require AccountPair before processing key material.
-	auth := a.Get(7).Get(2)
-	if auth.Value(1) != 2 && auth.Value(1) != 6 {
-		return reason("pair_type")
-	}
-	if auth.Value(2) == 1 {
-		return reason("pair_status")
-	}
-	if auth.Value(2) != 4 {
-		return reason("pair_method")
-	}
-	frame := auth.Get(6)
+
 	if frame.Value(1) != 1 {
 		return reason("pair_frame")
 	}

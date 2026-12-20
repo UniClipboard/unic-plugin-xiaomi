@@ -53,3 +53,9 @@ encrypted service request. Only serve item zero for the current sequence.
 Answer file metadata requests, wait for stream acceptance, send bounded
 chunks and an empty end marker, and check the completion event. An accepted
 announcement, a completed stream and a visible paste are distinct outcomes.
+
+For an unrecognized cached-session handshake, reply once with Lyra status
+203 on the same transaction and wait for a fresh AccountPair exchange.
+Keep the original deadline. Reject a repeated probe, a key-only exchange
+or a certificate for any phone other than the pinned peer. The retry does
+not change the local sign-in state or authorize a clipboard read.
