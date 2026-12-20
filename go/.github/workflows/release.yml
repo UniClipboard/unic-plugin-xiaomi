@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semantic version to release without leading 'v' (e.g. 0.1.0)"
+        required: true
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Prepare version (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        id: prep
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - "$INPUT_VERSION" <<'PY'
+          import pathlib, re, sys
+
+          ver = sys.argv[1].strip()
+          if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$", ver):
+              sys.exit(f"error: invalid semver {ver!r}, expected e.g. 0.1.0")
+
+          spec = pathlib.Path("spec.toml")
+          spec.write_text(
+              re.sub(r'(?m)^version\s*=\s*"[^"]+"', f'version = "{ver}"', spec.read_text(encoding="utf-8"), count=1),
+              encoding="utf-8",
+          )
+
+          plugin_go = pathlib.Path("plugin.go")
+          if plugin_go.exists():
+              plugin_go.write_text(
+                  re.sub(r'(?m)^(\s*Version\s*=\s*)"[^"]+"', rf'\1"{ver}"', plugin_go.read_text(encoding="utf-8"), count=1),
+                  encoding="utf-8",
+              )
+          PY
+          if git rev-parse "refs/tags/v${INPUT_VERSION}" >/dev/null 2>&1; then
+            echo "error: tag v${INPUT_VERSION} already exists" >&2
+            exit 1
+          fi
+          echo "version=${INPUT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${INPUT_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve tag version (tag push)
+        if: github.event_name == 'push'
+        id: taginfo
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify tests and schema parity
+        run: sh scripts/verify.sh
+
+      - name: Build 6-platform deterministic tarballs
+        run: |
+          mkdir -p .cache
+          sh scripts/package.sh .cache/package > .cache/artifacts.toml
+
+      - name: Update spec.toml artifacts and commit release (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        id: commit
+        env:
+          REL_TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+
+          spec_path = pathlib.Path("spec.toml")
+          spec_text = spec_path.read_text(encoding="utf-8")
+          # Remove any previous [[artifacts]] blocks cleanly before appending new ones.
+          cleaned = re.sub(r'(?ms)\n*\[\[artifacts\]\].*?(?=\n\[|\Z)', '', spec_text).rstrip() + "\n"
+          artifacts = pathlib.Path(".cache/artifacts.toml").read_text(encoding="utf-8").strip()
+          spec_path.write_text(cleaned + "\n" + artifacts + "\n", encoding="utf-8")
+          PY
+          sh scripts/verify.sh
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add spec.toml plugin.go
+          git commit -m "release: ${REL_TAG}"
+          git tag "${REL_TAG}"
+          git push origin "HEAD:${GITHUB_REF_NAME}" "${REL_TAG}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify artifacts SHA-256 on tag push
+        if: github.event_name == 'push'
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          spec_text = pathlib.Path("spec.toml").read_text(encoding="utf-8")
+          built_text = pathlib.Path(".cache/artifacts.toml").read_text(encoding="utf-8")
+          want = dict(re.findall(r'asset = "([^"]+)"\nexecutable = "[^"]+"\nsha256 = "([^"]+)"', built_text))
+          have = dict(re.findall(r'asset = "([^"]+)"\nexecutable = "[^"]+"\nsha256 = "([^"]+)"', spec_text))
+          if want != have:
+              print("::warning::spec.toml [[artifacts]] SHA-256 differs from CI-built tarballs. Prefer triggering Release via workflow_dispatch so CI locks the exact SHA-256 into spec.toml.", file=sys.stderr)
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.prep.outputs.tag || steps.taginfo.outputs.tag }}
+        run: |
+          if gh release view "$REL_TAG" >/dev/null 2>&1; then
+            gh release upload "$REL_TAG" .cache/package/*.tar.gz --clobber
+          else
+            gh release create "$REL_TAG" .cache/package/*.tar.gz \
+              --title "$REL_TAG" \
+              --generate-notes
+          fi
+
+      - name: Print marketplace registry.json snippet
+        env:
+          REL_SHA: ${{ steps.commit.outputs.sha || github.sha }}
+          REPO_URL: https://github.com/${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          python3 - "$REL_SHA" "$REPO_URL" "$OWNER" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib, sys, tomllib
+
+          sha, repo_url, owner = sys.argv[1:]
+          spec = tomllib.loads(pathlib.Path("spec.toml").read_text(encoding="utf-8"))
+          entry = {
+              "id": spec["id"],
+              "icon": spec.get("icon", "package"),
+              "name": spec.get("name", spec["id"]),
+              "author": owner,
+              "official": False,
+              "category": "text",
+              "version": spec["version"],
+              "summary": spec.get("summary", ""),
+              "description": spec.get("summary", ""),
+              "highlights": [],
+              "how_to": [],
+              "privacy": "Runs locally; never logs or transmits clipboard text without explicit user action.",
+              "zero_config": True,
+              "repository": repo_url,
+              "ref": sha,
+              "build_fallback": True,
+              "capabilities": spec.get("capabilities", []),
+          }
+          print("## Marketplace `registry.json` Entry")
+          print("")
+          print("Copy this snippet into `UniClipboard/unic-plugins/registry.json` (adjust `category`, `description`, `highlights`, `how_to`, `privacy` as needed):")
+          print("")
+          print("```json")
+          print(json.dumps(entry, ensure_ascii=False, indent=2))
+          print("```")
+          PY

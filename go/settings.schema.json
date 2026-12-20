@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-unic-settings-version": 1,
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "title": "Enable auto-tagging",
+      "description": "Automatically tag copied or received text that matches any configured keyword.",
+      "default": true,
+      "x-unic-ui": {
+        "order": 1,
+        "group": "General",
+        "i18n": {
+          "zh-CN": {
+            "title": "启用自动打标",
+            "description": "复制或收到包含关键词的文本时，自动为其添加标签。",
+            "group": "常规"
+          }
+        }
+      }
+    },
+    "keywords": {
+      "type": "array",
+      "title": "Match keywords",
+      "description": "Case-insensitive substrings that trigger automatic tagging.",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "TODO",
+        "FIXME"
+      ],
+      "maxItems": 32,
+      "x-unic-ui": {
+        "order": 3,
+        "group": "Matching",
+        "i18n": {
+          "zh-CN": {
+            "title": "匹配关键词",
+            "description": "不区分大小写的关键词列表，命中任意一项即打标。",
+            "group": "匹配规则"
+          }
+        }
+      }
+    },
+    "notify": {
+      "type": "boolean",
+      "title": "Show notification",
+      "description": "Show a short host notification when an item is tagged. Clipboard text is never included.",
+      "default": false,
+      "x-unic-ui": {
+        "order": 4,
+        "group": "General",
+        "i18n": {
+          "zh-CN": {
+            "title": "打标时提示",
+            "description": "命中并打标时展示简短提示（绝不包含剪贴板正文）。",
+            "group": "常规"
+          }
+        }
+      }
+    },
+    "tag": {
+      "type": "string",
+      "title": "Tag name",
+      "description": "Tag applied when a text item matches one of the configured keywords.",
+      "default": "starter:todo",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-unic-ui": {
+        "order": 2,
+        "group": "General",
+        "i18n": {
+          "zh-CN": {
+            "title": "标签名称",
+            "description": "文本命中关键词时自动添加的标签名。",
+            "group": "常规"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "enabled",
+    "tag",
+    "keywords",
+    "notify"
+  ],
+  "additionalProperties": false
+}

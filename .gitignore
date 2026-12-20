@@ -1,0 +1,14 @@
+# Build & local caches
+.cache/
+dist/
+bin/
+*.exe
+*.tar.gz
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
