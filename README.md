@@ -55,7 +55,7 @@ plugin cannot confirm that the phone applied the text.
 
 - [Design and failure inventory](docs/architecture.md)
 - [Troubleshooting](docs/troubleshooting.md)
-- The Go SDK is pinned to [UniClipboard ce186903](https://github.com/UniClipboard/UniClipboard/tree/ce1869038f8274bf8a38a5daf211518fb650fb0a).
+- The Go SDK is pinned to [UniClipboard b8687fb1](https://github.com/UniClipboard/UniClipboard/tree/b8687fb1eab0776e48f1a785dcf2441f939b6c94).
   [SyncClipboard db96153a](https://github.com/UniClipboard/unic-plugin-syncclipboard/tree/db96153a9005b06cbf38d6900366a1733c58faed)
   served as a host integration reference.
 - The protocol implementation adapts the MIT-licensed identity, discovery,

@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.22"
+	Version = "0.1.23"
 )
 const mime = "text/plain"
 
@@ -61,7 +61,7 @@ type fingerprint struct {
 func New() *Plugin { return &Plugin{Discover: mesh.Discover} }
 
 func (*Plugin) Spec() plugin.Spec {
-	return plugin.Spec{ID: ID, Version: Version, APIVersion: 1, Capabilities: []string{plugin.CapSyncBackend}, TransportKind: plugin.TransportObjectStore, ExternalChannels: true, SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema))}
+	return plugin.Spec{ID: ID, Version: Version, APIVersion: 1, Capabilities: []string{plugin.CapSyncBackend, plugin.CapOriginalReceive + "image/jpeg"}, TransportKind: plugin.TransportObjectStore, ExternalChannels: true, SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema))}
 }
 
 func (p *Plugin) SetReceiver(r plugin.Receiver) { p.recv, _ = r.(receiver) }

@@ -8,7 +8,7 @@ python3 - <<'PY'
 import hashlib, pathlib, tomllib
 spec = tomllib.loads(pathlib.Path('spec.toml').read_text())
 assert spec['settings_sha256'] == hashlib.sha256(pathlib.Path('settings.schema.json').read_bytes()).hexdigest()
-assert spec['capabilities'] == ['sync_backend'] and spec['external_channels']
+assert spec['capabilities'] == ['sync_backend', 'original_receive:image/jpeg'] and spec['external_channels']
 assert spec['default_channel'] == 'HyperOS' and spec['transport_kind'] == 'object_store'
 PY
 scratch=$(mktemp -d)
