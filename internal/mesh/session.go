@@ -152,7 +152,10 @@ func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if short(did) != p.ID || i.Peer != "" && i.Peer != did || !ecdsa.VerifyASN1(key, hash(bytes.Join([][]byte{point, pub}, nil)), cred.Get(2)) {
+	if id := short(did); id != "" && id != p.ID {
+		return "", reason("peer_device")
+	}
+	if i.Peer != "" && (i.Peer != did || i.PeerAdvert != p.ID) || !ecdsa.VerifyASN1(key, hash(bytes.Join([][]byte{point, pub}, nil)), cred.Get(2)) {
 		return "", reason("peer_proof")
 	}
 	sig, e := ecdsa.SignASN1(rand.Reader, i.signer, hash(append(pub, point...)))
@@ -236,9 +239,9 @@ func (s *Session) open(i *Identity, p Phone) error {
 		return reason("service_confirm")
 	}
 	if i.Peer == "" {
-		i.Peer = did
+		i.Peer, i.PeerAdvert = did, p.ID
 		if i.save() != nil {
-			i.Peer = ""
+			i.Peer, i.PeerAdvert = "", ""
 			return reason("peer_save")
 		}
 	}

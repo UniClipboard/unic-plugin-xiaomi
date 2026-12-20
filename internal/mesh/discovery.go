@@ -29,7 +29,7 @@ func (i *Identity) Advert(data string, ip net.IP) (Phone, error) {
 		return Phone{}, reason("account_mismatch")
 	}
 	id := fmt.Sprintf("%X", b[3:7])
-	if i.Peer != "" && short(i.Peer) != id {
+	if i.Peer != "" && i.PeerAdvert != id {
 		return Phone{}, reason("peer_mismatch")
 	}
 	var port int

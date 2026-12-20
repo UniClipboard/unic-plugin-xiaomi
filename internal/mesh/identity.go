@@ -38,10 +38,10 @@ func gcm(key []byte) cipher.AEAD {
 }
 
 type Identity struct {
-	User, DID, UUID, Peer string
-	Key, CA, Leaf         []byte
-	signer                *ecdsa.PrivateKey
-	issuer                *x509.Certificate
+	User, DID, UUID, Peer, PeerAdvert string
+	Key, CA, Leaf                     []byte
+	signer                            *ecdsa.PrivateKey
+	issuer                            *x509.Certificate
 }
 
 func short(did string) string {
@@ -92,7 +92,7 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 	if len(p) < 4 || p[0] != "lyra" || p[3] == "" {
 		return nil, "", reason("subject")
 	}
-	if short(p[2]) == "" {
+	if p[2] == "" || len(p[2]) > 256 || kind != "" && short(p[2]) == "" {
 		return nil, "", reason("subject_device")
 	}
 	// The phone type comes from the matched advert. The certificate
@@ -159,7 +159,7 @@ func (i *Identity) validate() error {
 	if ca.BasicConstraintsValid && !ca.IsCA || ca.Version == 2 {
 		return reason("ca_constraints")
 	}
-	if i.User == "" || i.UUID == "" || i.Peer != "" && short(i.Peer) == "" {
+	if i.User == "" || i.UUID == "" || (i.Peer == "") != (i.PeerAdvert == "") || i.Peer != "" && len(i.PeerAdvert) != 8 {
 		return reason("metadata")
 	}
 	i.issuer = ca
