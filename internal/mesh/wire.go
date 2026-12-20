@@ -58,13 +58,20 @@ func Clipboard(seq byte, b []byte) Message {
 	return Message{1}.Num(1, 4).Data(8, Message{}.Data(1, append(t, b...)))
 }
 
-func Plain(b Message) []byte {
+func Plain(b Message) []byte { v, _ := parseClip(b); return v }
+
+type ImageOffer struct {
+	Seq  byte
+	MIME string
+}
+
+func parseClip(b Message) ([]byte, *ImageOffer) {
 	if len(b) < 2 || b[0] != 1 || b[1:].Value(1) != 4 {
-		return nil
+		return nil, nil
 	}
 	t := b[1:].Get(8).Get(1)
 	if len(t) < 2 || t[0] != 0 {
-		return nil
+		return nil, nil
 	}
 	for t = t[1:]; len(t) >= 2; {
 		id, n := t[0], int(t[1]>>4)
@@ -73,19 +80,33 @@ func Plain(b Message) []byte {
 			n = 0
 		}
 		if len(t) < n {
-			return nil
+			return nil, nil
 		}
 		base := t[:n]
 		t = t[n:]
 		l, k := binary.Uvarint(t)
 		if k <= 0 || k > 2 || l > uint64(len(t)-k) {
-			return nil
+			return nil, nil
 		}
 		t = t[k:]
 		if id == 2 && n == 2 && base[0]&1 == 0 && (base[1] == 236 || base[1] == 189) && Valid(t[:l]) {
-			return t[:l]
+			return t[:l], nil
+		}
+		if id == 2 && n == 2 {
+			var mime string
+			switch base[1] {
+			case 155:
+				mime = "image/jpeg"
+			case 157:
+				mime = "image/png"
+			case 238, 240:
+				mime = "image/*"
+			default:
+				return nil, nil
+			}
+			return nil, &ImageOffer{base[0] >> 1, mime}
 		}
 		t = t[l:]
 	}
-	return nil
+	return nil, nil
 }

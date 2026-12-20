@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func start(t *testing.T, ctx context.Context, dir string) *engine.Engine {
+func startWithFailure(t *testing.T, ctx context.Context, dir, failure string) *engine.Engine {
 	t.Helper()
 	exe, e := os.Executable()
 	if e != nil {
@@ -51,7 +51,7 @@ func start(t *testing.T, ctx context.Context, dir string) *engine.Engine {
 	}
 	sum := sha256.Sum256(b)
 	spec := xiaomi.New().Spec()
-	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Config: plugin.Config{"login": true}, Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir}}}}})
+	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Config: plugin.Config{"login": true}, Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir, "SIM_FAILURE=" + failure}}}}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -124,19 +124,25 @@ func await(t *testing.T, dir, name string) {
 }
 
 func TestHyperOS(t *testing.T) {
+	for _, mode := range []string{"standard", "direct"} {
+		t.Run(mode, func(t *testing.T) { runHyperOS(t, mode) })
+	}
+}
+func runHyperOS(t *testing.T, mode string) {
 	dir, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
-	eng := start(t, ctx, dir)
+	eng := startWithFailure(t, ctx, dir, mode)
 	ch, e := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"})
 	if e != nil {
 		t.Fatal(e)
 	}
 	await(t, dir, "rejected-foreign")
 	await(t, dir, "ready")
+	awaitStatus(t, dir, "connected")
 	t.Log("QR, signed CSR, phone advert and authenticated Mesh passed")
 	large := strings.Repeat("界", 1024)
 	overflow := commitText(t, ctx, eng, "overflow", large+"x")
@@ -167,7 +173,7 @@ func TestHyperOS(t *testing.T) {
 	if e = eng.Close(ctx); e != nil {
 		t.Fatal(e)
 	}
-	eng = start(t, ctx, dir)
+	eng = startWithFailure(t, ctx, dir, mode)
 	if c, e := eng.GetChannel(ctx, ch.ID); e != nil || !c.Enabled {
 		t.Fatal("channel lost on restart")
 	}
@@ -182,4 +188,58 @@ func TestHyperOS(t *testing.T) {
 		t.Fatal("disabled channel was queued")
 	}
 	t.Log("reconnect, restart without login and disabled channel passed")
+}
+
+func awaitStatus(t *testing.T, dir, want string) {
+	t.Helper()
+	path := filepath.Join(dir, "plugin-data", xiaomi.ID, "status.txt")
+	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
+		if b, e := os.ReadFile(path); e == nil && string(b) == want+"\n" {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("missing expected safe status", want)
+}
+func TestLoginDiagnostics(t *testing.T) {
+	for mode, want := range map[string]string{
+		"wrong_key":      "failed identity_verify chain",
+		"direct_wrong":   "failed identity_verify issuer_signature",
+		"direct_expired": "failed identity_verify validity",
+		"direct_foreign": "failed identity_verify subject",
+		"non_ca":         "failed identity_verify ca_constraints",
+		"bad_ca":         "failed identity_verify ca_encoding",
+		"not_ca":         "failed identity_verify issuer_usage",
+		"token":          "failed service_token missing_token",
+		"cert":           "failed identity_verify subject",
+		"http":           "failed ca_request http_403",
+		"poll":           "failed qr_confirm rejected",
+		"save":           "failed identity_save write",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			dir := must(filepath.EvalSymlinks(t.TempDir()))
+			startWithFailure(t, t.Context(), dir, mode)
+			awaitStatus(t, dir, want)
+			if _, e := os.Stat(filepath.Join(dir, "plugin-data", xiaomi.ID, "login.png")); !os.IsNotExist(e) {
+				t.Fatal("QR retained")
+			}
+		})
+	}
+}
+
+func TestLegacyIssuer(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	eng := startWithFailure(t, t.Context(), dir, "legacy")
+	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
+		t.Fatal(e)
+	}
+	awaitStatus(t, dir, "connected")
+}
+func TestDiscoveryAccount(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	eng := startWithFailure(t, t.Context(), dir, "account")
+	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
+		t.Fatal(e)
+	}
+	awaitStatus(t, dir, "discovering account_mismatch")
 }

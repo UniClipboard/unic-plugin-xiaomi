@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -68,6 +69,27 @@ type simulator struct {
 	restored bool
 }
 
+// Go emits v3 certificates. Encode a synthetic v1 issuer without extensions.
+func legacyIssuer(ca *x509.Certificate, key *ecdsa.PrivateKey) *x509.Certificate {
+	alg := pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}}
+	name := ca.Subject.ToRDNSequence()
+	tbs := must(asn1.Marshal(struct {
+		Serial    *big.Int
+		Algorithm pkix.AlgorithmIdentifier
+		Issuer    pkix.RDNSequence
+		Validity  struct{ Start, End time.Time }
+		Subject   pkix.RDNSequence
+		Public    asn1.RawValue
+	}{ca.SerialNumber, alg, name, struct{ Start, End time.Time }{ca.NotBefore, ca.NotAfter}, name, asn1.RawValue{FullBytes: ca.RawSubjectPublicKeyInfo}}))
+	sig := must(ecdsa.SignASN1(rand.Reader, key, digest(tbs)))
+	der := must(asn1.Marshal(struct {
+		Body      asn1.RawValue
+		Algorithm pkix.AlgorithmIdentifier
+		Signature asn1.BitString
+	}{asn1.RawValue{FullBytes: tbs}, alg, asn1.BitString{Bytes: sig, BitLength: 8 * len(sig)}}))
+	return must(x509.ParseCertificate(der))
+}
+
 func newSimulator() *simulator {
 	dir := os.Getenv("SIM_DIR")
 	check(dir != "")
@@ -81,12 +103,35 @@ func newSimulator() *simulator {
 		check(os.WriteFile(file, must(x509.MarshalECPrivateKey(s.key)), 0600) == nil)
 	}
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Fixture CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
+	switch os.Getenv("SIM_FAILURE") {
+	case "direct", "direct_wrong", "direct_expired", "direct_foreign":
+		ca.BasicConstraintsValid = false
+		ca.IsCA = false
+		ca.KeyUsage = 0
+	case "non_ca":
+		ca.IsCA = false
+	}
 	s.ca = must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, ca, ca, &s.key.PublicKey, s.key))))
+	switch os.Getenv("SIM_FAILURE") {
+	case "legacy", "wrong_key":
+		s.ca = legacyIssuer(s.ca, s.key)
+	}
 	return s
 }
 
 func (s *simulator) issue(subject pkix.Name, pub any) []byte {
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: subject, NotBefore: s.ca.NotBefore, NotAfter: s.ca.NotAfter, KeyUsage: x509.KeyUsageDigitalSignature}
+	switch os.Getenv("SIM_FAILURE") {
+	case "direct_wrong":
+		other := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+		issuer := *s.ca
+		issuer.PublicKey = &other.PublicKey
+		return must(x509.CreateCertificate(rand.Reader, leaf, &issuer, pub, other))
+	case "direct_expired":
+		leaf.NotAfter = time.Now().Add(-time.Minute)
+	case "direct_foreign":
+		leaf.Subject.CommonName = "lyra.foreign.AQIDBAUG.14"
+	}
 	return must(x509.CreateCertificate(rand.Reader, leaf, s.ca, pub, s.key))
 }
 
@@ -94,6 +139,7 @@ func cert(b []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFI
 
 func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 	check(!s.restored)
+	failure := os.Getenv("SIM_FAILURE")
 	var data string
 	h := http.Header{}
 	switch r.URL.Path {
@@ -108,9 +154,18 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/poll":
 		check(bytes.HasPrefix(must(os.ReadFile(mesh.QR)), []byte{137, 80, 78, 71}))
 		data = `{"code":0,"userId":"123","cUserId":"fixture","passToken":"synthetic"}`
+		if failure == "poll" {
+			data = `{"code":1,"description":"never-emit-this"}`
+		}
 	case "/sts":
+		if failure == "token" {
+			break
+		}
 		h.Add("Set-Cookie", "serviceToken=synthetic")
 	default:
+		if failure == "http" {
+			return &http.Response{StatusCode: 403, Header: h, Body: io.NopCloser(strings.NewReader("never-emit-this"))}, nil
+		}
 		check(r.Method == "POST" && r.ParseForm() == nil)
 		key := digest(append(secret, must(enc.DecodeString(r.Form.Get("_nonce")))...))
 		g := box(key)
@@ -122,9 +177,27 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 			block, _ := pem.Decode([]byte(v.CSR))
 			csr := must(x509.ParseCertificateRequest(block.Bytes))
 			check(csr.CheckSignature() == nil)
+			if failure == "cert" {
+				csr.Subject.CommonName = "never-emit-this"
+			}
+			if failure == "save" {
+				check(os.Mkdir("identity.json", 0700) == nil)
+			}
 			der = s.issue(csr.Subject, csr.PublicKey)
 		}
-		reply := must(json.Marshal(map[string]any{"code": 0, "result": map[string]string{"cert": string(cert(der))}}))
+		payload := strings.ReplaceAll(string(cert(der)), "\n", "")
+		if strings.HasSuffix(r.URL.Path, "/lv2Cert") {
+			switch failure {
+			case "wrong_key":
+				other := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+				payload = string(cert(legacyIssuer(&x509.Certificate{Subject: s.ca.Subject, SerialNumber: s.ca.SerialNumber, NotBefore: s.ca.NotBefore, NotAfter: s.ca.NotAfter, RawSubjectPublicKeyInfo: must(x509.MarshalPKIXPublicKey(&other.PublicKey))}, other).Raw))
+			case "bad_ca":
+				payload = "-----BEGIN CERTIFICATE-----invalid!-----END CERTIFICATE-----"
+			case "not_ca":
+				payload = string(cert(s.issue(pkix.Name{CommonName: "test"}, &s.key.PublicKey)))
+			}
+		}
+		reply := must(json.Marshal(map[string]any{"code": 0, "result": map[string]string{"cert": payload}}))
 		data = enc.EncodeToString(g.Seal(nil, nil, reply, nil))
 	}
 	return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(data))}, nil
@@ -132,6 +205,10 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (s *simulator) discover(ctx context.Context, i *mesh.Identity) (mesh.Phone, error) {
 	check(i.User == "123")
+	if os.Getenv("SIM_FAILURE") == "account" {
+		b := append([]byte{2, 65, 1, 1, 2, 3, 4}, digest([]byte("456"))[:2]...)
+		return i.Advert(enc.EncodeToString(append(b, 10, 3, 1, 1, 1)), net.IPv4(127, 0, 0, 1))
+	}
 	if s.restored {
 		mark("rediscovered")
 	}
@@ -196,7 +273,7 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 		}
 		send(17, msg{}.Data(2, msg{}.Data(1, a.Data(5, b))))
 	}
-	respond(msg{}.Num(1, 5).Data(6, msg{}.Num(2, 16)), false)
+	respond(msg{}.Num(1, 5).Data(6, msg{}.Num(1, 10000)), false)
 	pair := func(b msg) {
 		respond(msg{}.Num(1, 6).Data(7, msg{}.Num(1, 4).Data(2, msg{}.Num(1, 2).Num(2, 4).Data(6, b))), false)
 	}
@@ -207,10 +284,10 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	shared := must(priv.ECDH(must(ecdh.P256().NewPublicKey(client))))
 	g := box(shared)
 	signer := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
-	did := base64.RawURLEncoding.EncodeToString([]byte{1, 2, 3, 4, 5, 6})
-	cn := "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"123"))) + "." + did + ".1"
+	did := "fixture-device-identifier"
+	cn := "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"123"))) + "." + did + ".01.1"
 	if index == 1 && !s.restored {
-		cn = "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"456"))) + "." + did + ".1"
+		cn = "lyra." + base64.RawURLEncoding.EncodeToString(digest([]byte(did+"456"))) + "." + did + ".01.1"
 	}
 	leaf := s.issue(pkix.Name{CommonName: cn}, &signer.PublicKey)
 	sig := must(ecdsa.SignASN1(rand.Reader, signer, digest(append(pub, client...))))
@@ -230,8 +307,13 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	reply := msg(must(g.Open(nil, nil, ann().Get(5).Get(7).Get(2).Get(6).Get(4).Get(1), nil)))
 	block, _ := pem.Decode(reply.Get(1))
 	leafCert := must(x509.ParseCertificate(block.Bytes))
-	check(leafCert.CheckSignatureFrom(s.ca) == nil && ecdsa.VerifyASN1(leafCert.PublicKey.(*ecdsa.PublicKey), digest(bytes.Join([][]byte{client, pub}, nil)), reply.Get(2)))
-	salt := must(hex.DecodeString("329bfc53393655d75ab0839891a391effaa337f2e0beb573b1f9a3d015576480"))
+	if os.Getenv("SIM_FAILURE") == "direct" {
+		check(ecdsa.VerifyASN1(&s.key.PublicKey, digest(leafCert.RawTBSCertificate), leafCert.Signature))
+	} else {
+		check(leafCert.CheckSignatureFrom(s.ca) == nil)
+	}
+	check(ecdsa.VerifyASN1(leafCert.PublicKey.(*ecdsa.PublicKey), digest(bytes.Join([][]byte{client, pub}, nil)), reply.Get(2)))
+	salt := must(hex.DecodeString("329bfc53393655d75ab08398ca9191effaa337f2e0beb573b1f9a3d015576480"))
 	session := box(must(hkdf.Key(sha256.New, shared, salt, string(bytes.Join([][]byte{suite.Get(2), nonce}, nil)), 32)))
 	pair(msg{}.Num(1, 4).Data(5, msg{}.Data(1, session.Seal(nil, nil, append(shared, pub...), nil))))
 	open := func(b msg) msg { return must(session.Open(nil, nil, b, nil)) }
@@ -239,6 +321,9 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	respond(session.Seal(nil, nil, []byte{8, 2, 26, 2, 24, 1}, nil), true)
 	check(open(ann().Get(5)).Value(1) == 3)
 	check(open(read(41)[2:])[0] == 0)
+	send(41, session.Seal([]byte{1, 1}, nil, msg{0}.Num(1, 1).Data(5, msg{}.Num(1, 1)), nil))
+	replySync := open(read(41)[2:])
+	check(replySync[0] == 0 && replySync[1:].Value(1) == 2 && replySync[1:].Get(6).Get(3).Get(15) != nil)
 	if s.restored {
 		mark("restored")
 	} else if index > 2 {

@@ -17,3 +17,45 @@ Run an isolated Engine with a real plugin subprocess, synthetic account service,
 discovery records and loopback KCP phone. Keep the private state temporary and
 record only assertion names, revision, command and result. Live acceptance requires
 separate consent.
+
+## Receiving a phone image
+
+A static clipboard topic can announce an image without the long-text bit.
+Ignore the advertised filename. Check permission for the advertised MIME type before opening
+a separate same-account clipboard service connection to the pinned phone.
+Use the returned port on that phone only. The port is a routing hint.
+Each transfer requires a fresh transport key sent inside the authenticated
+connection. Require authenticated records, ordered fragments, the announced
+length, contiguous offsets and a complete decodable image. Bound the transfer
+to 12 seconds. The shared session worker processes other events afterwards.
+
+Decode only to validate the image. Check the detected MIME type against
+the announcement and recheck authorization for that exact type before
+submission. Pass the original bytes and MIME type to the host. A rejected
+image stays rejected. Never write the remote file to the filesystem.
+
+For a live check, create a fresh synthetic image with a known pattern. Verify
+the pattern in Gallery before copying. Repeat with a different PNG in a browser.
+Compare the original bytes at host ingress, then check the desktop pasteboard.
+A successful local handoff alone does not establish clipboard application.
+
+## Publishing a desktop image
+
+The host selects the target and representation. Accept one validated PNG
+or JPEG, keep its original bytes in memory and announce its MIME code and a
+synthetic name on topic 2. Do not expose the local path or file name. Keep
+only the current image for up to two minutes within the paired session.
+
+When HyperOS opens the clipboard service, authenticate the initiator again
+with AccountPair and verify its pinned identity. Negotiate a separate KCP
+socket for the authenticated phone IP. Require the channel key from the
+encrypted service request. Only serve item zero for the current sequence.
+Answer file metadata requests, wait for stream acceptance, send bounded
+chunks and an empty end marker, and check the completion event. An accepted
+announcement, a completed stream and a visible paste are distinct outcomes.
+
+For an unrecognized cached-session handshake, reply once with Lyra status
+203 on the same transaction and wait for a fresh AccountPair exchange.
+Keep the original deadline. Reject a repeated probe, a key-only exchange
+or a certificate for any phone other than the pinned peer. The retry does
+not change the local sign-in state or authorize a clipboard read.

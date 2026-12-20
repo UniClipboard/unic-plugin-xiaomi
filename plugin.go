@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.0"
+	Version = "0.1.29"
 )
 const mime = "text/plain"
 
@@ -34,7 +34,8 @@ type receiver interface {
 type job struct {
 	host    plugin.SyncHost
 	target  string
-	text    []byte
+	data    []byte
+	kind    string
 	expires time.Time
 }
 
@@ -42,14 +43,14 @@ type Plugin struct {
 	Discover func(context.Context, *mesh.Identity) (mesh.Phone, error)
 	recv     receiver
 	login    bool
-	host     plugin.Host
-	cancel   context.CancelFunc
-	done     chan struct{}
-	mu       sync.Mutex
-	pending  *job
-	closed   bool
-	recent   [32]fingerprint
-	cursor   int
+
+	cancel  context.CancelFunc
+	done    chan struct{}
+	mu      sync.Mutex
+	pending *job
+	closed  bool
+	recent  [32]fingerprint
+	cursor  int
 }
 
 type fingerprint struct {
@@ -61,12 +62,12 @@ type fingerprint struct {
 func New() *Plugin { return &Plugin{Discover: mesh.Discover} }
 
 func (*Plugin) Spec() plugin.Spec {
-	return plugin.Spec{ID: ID, Version: Version, APIVersion: 1, Capabilities: []string{plugin.CapSyncBackend}, TransportKind: plugin.TransportObjectStore, ExternalChannels: true, SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema))}
+	return plugin.Spec{ID: ID, Version: Version, APIVersion: 1, Capabilities: []string{plugin.CapSyncBackend, plugin.CapOriginalReceive + "image/jpeg", plugin.CapOriginalSend + "image/jpeg"}, TransportKind: plugin.TransportObjectStore, ExternalChannels: true, SettingsSHA256: fmt.Sprintf("%x", sha256.Sum256(schema))}
 }
 
 func (p *Plugin) SetReceiver(r plugin.Receiver) { p.recv, _ = r.(receiver) }
 
-func (p *Plugin) Init(_ context.Context, h plugin.Host, c plugin.Config) error {
+func (p *Plugin) Init(_ context.Context, _ plugin.Host, c plugin.Config) error {
 	for k, v := range c {
 		b, ok := v.(bool)
 		if !ok || k != "login" {
@@ -74,7 +75,7 @@ func (p *Plugin) Init(_ context.Context, h plugin.Host, c plugin.Config) error {
 		}
 		p.login = b
 	}
-	p.host = h
+
 	return nil
 }
 
@@ -113,34 +114,45 @@ func (p *Plugin) finish() {
 	}
 }
 
-func text(ctx context.Context, v plugin.SyncView) ([]byte, error) {
-	for _, part := range v.Parts {
-		if part.File || part.MIME != mime {
-			continue
+func payload(ctx context.Context, v plugin.SyncView) ([]byte, string, error) {
+	for _, kind := range []string{"image/jpeg", "image/png", mime} {
+		for _, part := range v.Parts {
+			if part.File || part.MIME != kind {
+				continue
+			}
+			limit := int64(mesh.MaxImage)
+			if kind == mime {
+				limit = mesh.Limit
+			}
+			if part.Size <= 0 || part.Size > limit {
+				return nil, "", plugin.ErrInvalidArgument
+			}
+			r, e := part.Open(ctx)
+			if e != nil {
+				return nil, "", plugin.ErrInvalidArgument
+			}
+			defer r.Close()
+			b, e := io.ReadAll(io.LimitReader(r, part.Size+1))
+			if e != nil || int64(len(b)) != part.Size || kind == mime && !mesh.Valid(b) {
+				return nil, "", plugin.ErrInvalidArgument
+			}
+			if kind != mime {
+				if _, err := mesh.ValidateImage(b, kind); err != nil {
+					return nil, "", plugin.ErrInvalidArgument
+				}
+			}
+			return b, kind, nil
 		}
-		if part.Size <= 0 || part.Size > mesh.Limit {
-			return nil, plugin.ErrInvalidArgument
-		}
-		r, e := part.Open(ctx)
-		if e != nil {
-			return nil, plugin.ErrInvalidArgument
-		}
-		defer r.Close()
-		b, e := io.ReadAll(io.LimitReader(r, mesh.Limit+1))
-		if e != nil || int64(len(b)) != part.Size || !mesh.Valid(b) {
-			return nil, plugin.ErrInvalidArgument
-		}
-		return b, nil
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
-func (p *Plugin) channel(ctx context.Context) string {
+func (p *Plugin) channel(ctx context.Context, kind string) string {
 	id, e := p.recv.ResolveChannel(ctx, []byte("local:HyperOS"))
 	if e != nil || id == "" {
 		return ""
 	}
-	ok, e := p.recv.AuthorizeChannel(ctx, id, mime)
+	ok, e := p.recv.AuthorizeChannel(ctx, id, kind)
 	if e != nil || !ok {
 		return ""
 	}
@@ -151,11 +163,11 @@ func (p *Plugin) Submit(ctx context.Context, v plugin.SyncView, h plugin.SyncHos
 	if len(v.Targets) == 0 {
 		return false, nil
 	}
-	b, e := text(ctx, v)
+	b, kind, e := payload(ctx, v)
 	if e != nil || b == nil {
 		return false, e
 	}
-	id := p.channel(ctx)
+	id := p.channel(ctx, "")
 	if id == "" {
 		return false, nil
 	}
@@ -180,7 +192,7 @@ func (p *Plugin) Submit(ctx context.Context, v plugin.SyncView, h plugin.SyncHos
 		return true, nil
 	}
 	old := p.pending
-	p.pending = &job{h, id, b, time.Now().Add(25 * time.Second)}
+	p.pending = &job{h, id, b, kind, time.Now().Add(25 * time.Second)}
 	p.mu.Unlock()
 	if old != nil {
 		old.host.Report(old.target, plugin.SyncSuperseded, nil)
@@ -198,27 +210,43 @@ func (p *Plugin) take() *job {
 
 func (p *Plugin) run(ctx context.Context) {
 	os.Remove(mesh.QR)
+	var status mesh.Status
+	status.Set("identity_restore")
 	i, e := mesh.Restore()
-	if errors.Is(e, os.ErrNotExist) && p.login {
-		i, e = mesh.Enroll(ctx, func() { p.host.Notify(ctx, "Scan login.png in the Xiaomi plugin data directory.") })
-	}
-	if e != nil {
-		if ctx.Err() == nil {
-			p.host.Notify(ctx, "Xiaomi identity unavailable. Check login settings.")
+	if errors.Is(e, os.ErrNotExist) {
+		if !p.login {
+			status.Set("login_disabled")
+			return
 		}
+		i, e = mesh.Enroll(ctx, &status)
+		if e != nil {
+			return
+		}
+	} else if e != nil {
+		status.Set("failed identity_restore invalid_or_unreadable")
 		return
 	}
+	defer status.Set("stopped")
 	delay := time.Second
 	for ctx.Err() == nil {
-		id := p.channel(ctx)
-		if id != "" {
+		id := p.channel(ctx, "")
+		if id == "" {
+			status.Set("waiting_for_channel")
+		} else {
+			status.Discovery(nil)
 			phone, err := p.Discover(ctx, i)
-			if err == nil && p.channel(ctx) == id {
+			status.Discovery(err)
+			if err == nil && p.channel(ctx, "") == id {
+				status.Set("mesh_handshake")
 				session, err := mesh.Connect(ctx, i, phone)
 				if err == nil {
 					delay = time.Second
-					p.exchange(ctx, id, session)
+					status.Set("connected")
+					p.exchange(ctx, id, session, i, &status)
+					status.Set("disconnected")
 					session.Close()
+				} else {
+					status.Fail(err)
 				}
 			}
 		}
@@ -249,11 +277,11 @@ func (p *Plugin) remember(b []byte, inbound bool) {
 	p.cursor = (p.cursor + 1) % len(p.recent)
 }
 
-func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session) {
+func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *mesh.Identity, status *mesh.Status) {
 	check := time.Now()
 	for ctx.Err() == nil {
 		if time.Since(check) > 5*time.Second {
-			if p.channel(ctx) != id {
+			if p.channel(ctx, "") != id {
 				return
 			}
 			check = time.Now()
@@ -261,26 +289,66 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session) {
 		if j := p.take(); j != nil {
 			j.host.Report(j.target, plugin.SyncSending, nil)
 			switch {
-			case j.target != id || time.Now().After(j.expires) || p.channel(ctx) != id:
+			case j.target != id || time.Now().After(j.expires) || p.channel(ctx, "") != id:
 				j.host.Report(j.target, plugin.SyncFailed, nil)
-			case p.echo(j.text, false):
+			case p.echo(j.data, false):
 				j.host.Report(id, plugin.SyncSuperseded, nil)
-			case s.Send(j.text) != nil:
+			case s.Publish(i, j.data, j.kind) != nil:
 				j.host.Report(id, plugin.SyncFailed, nil)
 				return
 			default:
-				p.remember(j.text, false)
+				if j.kind == mime {
+					status.Set("connected sent_locally")
+				} else {
+					status.Set("connected image_announced")
+				}
+				p.remember(j.data, false)
 				j.host.Report(id, plugin.SyncSent, nil)
 			}
 		}
-		b, e := s.Poll()
+		b, e := s.Poll(i)
+		if e == nil {
+			allowed := func() bool {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return !p.closed && p.pending == nil && ctx.Err() == nil
+			}
+			if err := s.Accept(ctx, i, allowed, status); err != nil {
+				status.Fail(err)
+			}
+			if s.Offer != nil && p.channel(ctx, "") == id {
+				if err := s.Serve(ctx, i, allowed, status); err != nil {
+					status.Fail(err)
+				}
+			}
+		}
 		if e != nil {
 			return
 		}
-		if b == nil || p.echo(b, true) || p.channel(ctx) != id {
+		kind := mime
+		if offer := s.Image; offer != nil {
+			s.Image = nil
+			ok, err := p.recv.AuthorizeChannel(ctx, id, offer.MIME)
+			if err != nil || !ok {
+				status.Set("connected image_denied")
+				continue
+			}
+			status.Set("connected image_pull")
+			b, kind, e = s.Pull(ctx, i, *offer)
+			if e != nil {
+				status.Fail(e)
+				continue
+			}
+		}
+		if b == nil || p.echo(b, true) || p.channel(ctx, kind) != id {
 			continue
 		}
-		p.remember(b, true)
-		_ = p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: mime, Data: b}}})
+		err := p.recv.Receive(ctx, id, plugin.Received{Transfer: rand.Text(), View: fmt.Sprintf("%x", sha256.Sum256(b)), Parts: []plugin.ReceivedPart{{MIME: kind, Data: b}}})
+		if err != nil {
+			status.Set("connected receive_error")
+		} else {
+			p.remember(b, true)
+			status.Set("connected received")
+		}
 	}
 }
