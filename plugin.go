@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.3"
+	Version = "0.1.4"
 )
 const mime = "text/plain"
 

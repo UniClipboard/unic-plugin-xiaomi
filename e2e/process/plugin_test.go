@@ -39,10 +39,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func start(t *testing.T, ctx context.Context, dir string) *engine.Engine {
-	return startWithFailure(t, ctx, dir, "")
-}
-
 func startWithFailure(t *testing.T, ctx context.Context, dir, failure string) *engine.Engine {
 	t.Helper()
 	exe, e := os.Executable()
@@ -128,13 +124,18 @@ func await(t *testing.T, dir, name string) {
 }
 
 func TestHyperOS(t *testing.T) {
+	for _, mode := range []string{"standard", "direct"} {
+		t.Run(mode, func(t *testing.T) { runHyperOS(t, mode) })
+	}
+}
+func runHyperOS(t *testing.T, mode string) {
 	dir, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
-	eng := start(t, ctx, dir)
+	eng := startWithFailure(t, ctx, dir, mode)
 	ch, e := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"})
 	if e != nil {
 		t.Fatal(e)
@@ -172,7 +173,7 @@ func TestHyperOS(t *testing.T) {
 	if e = eng.Close(ctx); e != nil {
 		t.Fatal(e)
 	}
-	eng = start(t, ctx, dir)
+	eng = startWithFailure(t, ctx, dir, mode)
 	if c, e := eng.GetChannel(ctx, ch.ID); e != nil || !c.Enabled {
 		t.Fatal("channel lost on restart")
 	}
@@ -202,14 +203,18 @@ func awaitStatus(t *testing.T, dir, want string) {
 }
 func TestLoginDiagnostics(t *testing.T) {
 	for mode, want := range map[string]string{
-		"wrong_key": "failed identity_verify chain",
-		"bad_ca":    "failed identity_verify ca_encoding",
-		"not_ca":    "failed identity_verify ca_v3_missing_constraints",
-		"token":     "failed service_token missing_token",
-		"cert":      "failed identity_verify subject",
-		"http":      "failed ca_request http_403",
-		"poll":      "failed qr_confirm rejected",
-		"save":      "failed identity_save write",
+		"wrong_key":      "failed identity_verify chain",
+		"direct_wrong":   "failed identity_verify issuer_signature",
+		"direct_expired": "failed identity_verify validity",
+		"direct_foreign": "failed identity_verify subject",
+		"non_ca":         "failed identity_verify ca_constraints",
+		"bad_ca":         "failed identity_verify ca_encoding",
+		"not_ca":         "failed identity_verify issuer_usage",
+		"token":          "failed service_token missing_token",
+		"cert":           "failed identity_verify subject",
+		"http":           "failed ca_request http_403",
+		"poll":           "failed qr_confirm rejected",
+		"save":           "failed identity_save write",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			dir := must(filepath.EvalSymlinks(t.TempDir()))

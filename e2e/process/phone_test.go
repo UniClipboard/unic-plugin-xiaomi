@@ -103,6 +103,14 @@ func newSimulator() *simulator {
 		check(os.WriteFile(file, must(x509.MarshalECPrivateKey(s.key)), 0600) == nil)
 	}
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Fixture CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
+	switch os.Getenv("SIM_FAILURE") {
+	case "direct", "direct_wrong", "direct_expired", "direct_foreign":
+		ca.BasicConstraintsValid = false
+		ca.IsCA = false
+		ca.KeyUsage = 0
+	case "non_ca":
+		ca.IsCA = false
+	}
 	s.ca = must(x509.ParseCertificate(must(x509.CreateCertificate(rand.Reader, ca, ca, &s.key.PublicKey, s.key))))
 	switch os.Getenv("SIM_FAILURE") {
 	case "legacy", "wrong_key":
@@ -113,6 +121,17 @@ func newSimulator() *simulator {
 
 func (s *simulator) issue(subject pkix.Name, pub any) []byte {
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: subject, NotBefore: s.ca.NotBefore, NotAfter: s.ca.NotAfter, KeyUsage: x509.KeyUsageDigitalSignature}
+	switch os.Getenv("SIM_FAILURE") {
+	case "direct_wrong":
+		other := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+		issuer := *s.ca
+		issuer.PublicKey = &other.PublicKey
+		return must(x509.CreateCertificate(rand.Reader, leaf, &issuer, pub, other))
+	case "direct_expired":
+		leaf.NotAfter = time.Now().Add(-time.Minute)
+	case "direct_foreign":
+		leaf.Subject.CommonName = "lyra.foreign.AQIDBAUG.14"
+	}
 	return must(x509.CreateCertificate(rand.Reader, leaf, s.ca, pub, s.key))
 }
 
@@ -284,7 +303,12 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	reply := msg(must(g.Open(nil, nil, ann().Get(5).Get(7).Get(2).Get(6).Get(4).Get(1), nil)))
 	block, _ := pem.Decode(reply.Get(1))
 	leafCert := must(x509.ParseCertificate(block.Bytes))
-	check(leafCert.CheckSignatureFrom(s.ca) == nil && ecdsa.VerifyASN1(leafCert.PublicKey.(*ecdsa.PublicKey), digest(bytes.Join([][]byte{client, pub}, nil)), reply.Get(2)))
+	if os.Getenv("SIM_FAILURE") == "direct" {
+		check(ecdsa.VerifyASN1(&s.key.PublicKey, digest(leafCert.RawTBSCertificate), leafCert.Signature))
+	} else {
+		check(leafCert.CheckSignatureFrom(s.ca) == nil)
+	}
+	check(ecdsa.VerifyASN1(leafCert.PublicKey.(*ecdsa.PublicKey), digest(bytes.Join([][]byte{client, pub}, nil)), reply.Get(2)))
 	salt := must(hex.DecodeString("329bfc53393655d75ab0839891a391effaa337f2e0beb573b1f9a3d015576480"))
 	session := box(must(hkdf.Key(sha256.New, shared, salt, string(bytes.Join([][]byte{suite.Get(2), nonce}, nil)), 32)))
 	pair(msg{}.Num(1, 4).Data(5, msg{}.Data(1, session.Seal(nil, nil, append(shared, pub...), nil))))

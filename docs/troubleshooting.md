@@ -36,7 +36,15 @@ or base64 was malformed. `ca_x509` indicates an X.509 parsing error.
 `ca_constraints` means the certificate does not qualify as a CA.
 Do not disable certificate verification to work around these failures.
 
-The authenticated cloud endpoint supplies the sole trust anchor. X.509 v1
-issuers have no extensions. Both local and peer certificates still require
-a two-certificate chain verified by Go. A v3 issuer without basic constraints
-fails with `ca_v3_missing_constraints`. An explicit non-CA issuer is rejected.
+Only the authenticated cloud endpoint supplies the issuer. Standard CA
+and X.509 v1 profiles require a two-certificate chain verified by Go.
+For a Lyra v3 Cert2 with absent basic constraints, the plugin uses its
+public key directly to verify each device certificate signature. It checks
+validity, issuer binding and key usage. Explicit non-CA constraints remain
+a hard failure. An `issuer_signature` failure means the cloud signing key
+could not authenticate the device certificate.
+
+The [reference enrollment](https://github.com/CakeAL/mi-connect-lite/blob/66a2f3b5d3b4b157a895c1a0ede3b1384319307b/crates/mc-identity/src/cloud_cert.rs#L615-L618)
+decodes both PEM blocks. Its [account handshake](https://github.com/CakeAL/mi-connect-lite/blob/66a2f3b5d3b4b157a895c1a0ede3b1384319307b/crates/mc-identity/src/account_pair.rs#L432-L449)
+checks the account hash and the ECDSA proof over both ephemeral keys.
+The plugin retains both checks in addition to verifying the issuer signature.

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 var invalid = errors.New("invalid Lyra identity or message")
@@ -40,7 +41,7 @@ type Identity struct {
 	User, DID, UUID, Peer string
 	Key, CA, Leaf         []byte
 	signer                *ecdsa.PrivateKey
-	roots                 *x509.CertPool
+	issuer                *x509.Certificate
 }
 
 func short(did string) string {
@@ -80,16 +81,57 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 	if e != nil || c.IsCA {
 		return nil, "", invalid
 	}
-	chains, e := c.Verify(x509.VerifyOptions{Roots: i.roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+	if err := i.verifyIssuer(c); err != nil {
+		return nil, "", err
+	}
 	p := strings.Split(c.Subject.CommonName, ".")
 	key, ok := c.PublicKey.(*ecdsa.PublicKey)
-	if e != nil || len(chains) != 1 || len(chains[0]) != 2 {
-		return nil, "", reason("chain")
-	}
 	if !ok || key.Curve != elliptic.P256() || len(p) < 4 || short(p[2]) == "" || strings.Join(p[:4], ".") != subject(i.User, p[2], kind) {
 		return nil, "", reason("subject")
 	}
 	return key, p[2], nil
+}
+
+// The issuer comes only from the authenticated lv2Cert endpoint or
+// its private local snapshot. A peer can supply only the leaf.
+func (i *Identity) verifyIssuer(leaf *x509.Certificate) error {
+	issuer := i.issuer
+	if issuer.Version != 3 || issuer.BasicConstraintsValid {
+		roots := x509.NewCertPool()
+		roots.AddCert(issuer)
+		chains, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+		if err != nil || len(chains) != 1 || len(chains[0]) != 2 {
+			return reason("chain")
+		}
+		return nil
+	}
+	// A Lyra Cert2 without BasicConstraints is a protocol signing key.
+	// Never install it as a CA or fall back here after a failed PKIX check.
+	if issuer.KeyUsage != 0 && issuer.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return reason("issuer_usage")
+	}
+	if len(issuer.UnhandledCriticalExtensions) != 0 || len(leaf.UnhandledCriticalExtensions) != 0 || issuer.PermittedDNSDomainsCritical {
+		return reason("critical_extension")
+	}
+	if leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return reason("leaf_usage")
+	}
+	now := time.Now()
+	if now.Before(issuer.NotBefore) || now.After(issuer.NotAfter) || now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		return reason("validity")
+	}
+	if !bytes.Equal(leaf.RawIssuer, issuer.RawSubject) || bytes.Equal(leaf.RawSubjectPublicKeyInfo, issuer.RawSubjectPublicKeyInfo) {
+		return reason("issuer_binding")
+	}
+	switch leaf.SignatureAlgorithm {
+	case x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512, x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA, x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS, x509.PureEd25519:
+	default:
+		return reason("signature_algorithm")
+	}
+	if issuer.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
+		return reason("issuer_signature")
+	}
+	return nil
 }
 
 func (i *Identity) validate() error {
@@ -100,19 +142,13 @@ func (i *Identity) validate() error {
 	if e != nil {
 		return reason("ca_x509")
 	}
-	// Only the authenticated lv2Cert response supplies the trust anchor.
-	// X.509 v1 has no extensions. Verify still checks both leaf signatures.
-	if ca.Version == 3 && !ca.BasicConstraintsValid {
-		return reason("ca_v3_missing_constraints")
-	}
-	if ca.Version != 1 && !ca.IsCA {
+	if ca.BasicConstraintsValid && !ca.IsCA || ca.Version == 2 {
 		return reason("ca_constraints")
 	}
 	if i.User == "" || i.UUID == "" || i.Peer != "" && short(i.Peer) == "" {
 		return reason("metadata")
 	}
-	i.roots = x509.NewCertPool()
-	i.roots.AddCert(ca)
+	i.issuer = ca
 	// Mesh peers expect conventional line-wrapped PEM.
 	leaf, err := certificate(i.Leaf)
 	if err != nil {
