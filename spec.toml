@@ -1,12 +1,12 @@
 manifest_version = 1
 id = "unic.xiaomi"
-version = "0.1.23"
+version = "0.1.24"
 icon = "devices"
 api_version = 1
 kind = "go"
 module = "github.com/UniClipboard/unic-plugin-xiaomi"
 package = "./cmd/unic-plugin-xiaomi"
-capabilities = ["sync_backend", "original_receive:image/jpeg"]
+capabilities = ["sync_backend", "original_receive:image/jpeg", "original_send:image/jpeg"]
 transport_kind = "object_store"
 external_channels = true
 default_channel = "HyperOS"

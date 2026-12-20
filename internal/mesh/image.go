@@ -13,7 +13,7 @@ import (
 )
 
 const clipService = "com.milink.service:universalClipboard"
-const maxImage = 16 << 20
+const MaxImage = 16 << 20
 
 var order = binary.BigEndian
 
@@ -179,7 +179,7 @@ func (c stream) receive(channel uint32, o ImageOffer) ([]byte, string, error) {
 		return nil, "", reason("stream_meta")
 	}
 	size := value(value(meta[2:], 256, 0), 4, 0)
-	if len(size) != 8 || order.Uint64(size) == 0 || order.Uint64(size) > maxImage {
+	if len(size) != 8 || order.Uint64(size) == 0 || order.Uint64(size) > MaxImage {
 		return nil, "", reason("image_size")
 	}
 	data := make([]byte, 0, int(order.Uint64(size)))
@@ -205,17 +205,25 @@ func (c stream) receive(channel uint32, o ImageOffer) ([]byte, string, error) {
 	if len(data) != cap(data) {
 		return nil, "", reason("stream_short")
 	}
-	cfg, format, e := image.DecodeConfig(bytes.NewReader(data))
-	mime := "image/" + format
-	if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 24000000/cfg.Height || (o.MIME != "image/*" && o.MIME != mime) {
-		return nil, "", reason("image_format")
-	}
-	// Validate the complete stream, then pass the original bytes to the host.
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
-		return nil, "", reason("image_decode")
+	mime, e := ValidateImage(data, o.MIME)
+	if e != nil {
+		return nil, "", e
 	}
 	if c.event(id, 3) == nil {
 		_, _ = c.raw(time.Now().Add(100 * time.Millisecond))
 	}
 	return data, mime, nil
+}
+
+func ValidateImage(data []byte, expected string) (string, error) {
+	cfg, format, e := image.DecodeConfig(bytes.NewReader(data))
+	mime := "image/" + format
+	if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 24000000/cfg.Height || (expected != "image/*" && expected != mime) {
+		return "", reason("image_format")
+	}
+	// Validate the complete stream, then pass the original bytes to the host.
+	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+		return "", reason("image_decode")
+	}
+	return mime, nil
 }

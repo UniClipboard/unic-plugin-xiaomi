@@ -21,6 +21,7 @@ import (
 const serviceName = "00150323"
 
 type Session struct {
+	Offer Message
 	*Link
 	phone                Phone
 	Image                *ImageOffer
@@ -308,6 +309,7 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 			}
 		}
 	case 17:
+		s.Offer = b[4:].Get(2).Get(1)
 		if b[4:].Get(2).Get(1).Value(3) == s.tx {
 			return nil, invalid
 		}
@@ -337,4 +339,17 @@ func (s *Session) Poll(i *Identity) ([]byte, error) {
 		return b, nil
 	}
 	return nil, nil
+}
+
+func (s *Session) Publish(data []byte, kind string) error {
+	if kind == "text/plain" {
+		return s.Send(data)
+	}
+	s.seq = (s.seq + 1) & 127
+	code, name := byte(157), "Clipboard.png"
+	if kind == "image/jpeg" {
+		code, name = 155, "Clipboard.jpg"
+	}
+	t := append(Message{0, 2, 32 | s.seq&15, s.seq << 1, code, byte(len(name))}, name...)
+	return s.write(Message{1}.Num(1, 4).Data(8, Message{}.Data(1, t)))
 }
