@@ -7,7 +7,7 @@ import (
 	"encoding/binary"
 	"image"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"net"
 	"time"
 )
@@ -210,11 +210,31 @@ func (c stream) receive(channel uint32, o ImageOffer) ([]byte, string, error) {
 	if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 24000000/cfg.Height || (o.MIME != "image/*" && o.MIME != mime) {
 		return nil, "", reason("image_format")
 	}
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
 		return nil, "", reason("image_decode")
+	}
+	// External channels publish a bitmap representation. The host
+	// reserves original JPEG attachments for native transfers.
+	if format == "jpeg" {
+		var dst limitedPNG
+		if png.Encode(&dst, img) != nil {
+			return nil, "", reason("png_size")
+		}
+		data = dst.Bytes()
+		mime = "image/png"
 	}
 	if c.event(id, 3) == nil {
 		_, _ = c.raw(time.Now().Add(100 * time.Millisecond))
 	}
 	return data, mime, nil
+}
+
+type limitedPNG struct{ bytes.Buffer }
+
+func (w *limitedPNG) Write(b []byte) (int, error) {
+	if len(b) > maxImage-w.Len() {
+		return 0, invalid
+	}
+	return w.Buffer.Write(b)
 }
