@@ -167,7 +167,7 @@ func (s *Session) authenticate(i *Identity, p Phone) (string, error) {
 	if e != nil {
 		return "", reason("server_finished")
 	}
-	salt, _ := hex.DecodeString("329bfc53393655d75ab0839891a391effaa337f2e0beb573b1f9a3d015576480")
+	salt, _ := hex.DecodeString("329bfc53393655d75ab08398ca9191effaa337f2e0beb573b1f9a3d015576480")
 	sessionKey, e := hkdf.Key(sha256.New, secret, salt, string(append(nonce, info.Get(2)...)), 32)
 	if e != nil {
 		return "", reason("session_key")

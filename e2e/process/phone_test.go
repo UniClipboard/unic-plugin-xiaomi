@@ -313,7 +313,7 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 		check(leafCert.CheckSignatureFrom(s.ca) == nil)
 	}
 	check(ecdsa.VerifyASN1(leafCert.PublicKey.(*ecdsa.PublicKey), digest(bytes.Join([][]byte{client, pub}, nil)), reply.Get(2)))
-	salt := must(hex.DecodeString("329bfc53393655d75ab0839891a391effaa337f2e0beb573b1f9a3d015576480"))
+	salt := must(hex.DecodeString("329bfc53393655d75ab08398ca9191effaa337f2e0beb573b1f9a3d015576480"))
 	session := box(must(hkdf.Key(sha256.New, shared, salt, string(bytes.Join([][]byte{suite.Get(2), nonce}, nil)), 32)))
 	pair(msg{}.Num(1, 4).Data(5, msg{}.Data(1, session.Seal(nil, nil, append(shared, pub...), nil))))
 	open := func(b msg) msg { return must(session.Open(nil, nil, b, nil)) }
