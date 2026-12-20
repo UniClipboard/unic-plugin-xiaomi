@@ -38,3 +38,18 @@ For a live check, create a fresh synthetic image with a known pattern. Verify
 the pattern in Gallery before copying. Repeat with a different PNG in a browser.
 Compare the original bytes at host ingress, then check the desktop pasteboard.
 A successful local handoff alone does not establish clipboard application.
+
+## Publishing a desktop image
+
+The host selects the target and representation. Accept one validated PNG
+or JPEG, keep its original bytes in memory and announce its MIME code and a
+synthetic name on topic 2. Do not expose the local path or file name. Keep
+only the current image for up to two minutes within the paired session.
+
+When HyperOS opens the clipboard service, authenticate the initiator again
+with AccountPair and verify its pinned identity. Negotiate a separate KCP
+socket for the authenticated phone IP. Require the channel key from the
+encrypted service request. Only serve item zero for the current sequence.
+Answer file metadata requests, wait for stream acceptance, send bounded
+chunks and an empty end marker, and check the completion event. An accepted
+announcement, a completed stream and a visible paste are distinct outcomes.

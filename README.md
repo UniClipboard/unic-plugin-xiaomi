@@ -44,7 +44,19 @@ in the browser. Paste on the desktop in an editor that accepts images.
 The plugin forwards one JPEG or PNG exactly as received from the phone,
 including any embedded metadata. Limits are 16 MiB and 24 megapixels.
 JPEG requires a host that accepts original JPEGs from external channels.
-Older hosts may reject the transfer. Desktop-to-phone image transfer is unsupported.
+Older hosts may reject the transfer.
+
+To send an image, enable image sync for HyperOS, copy a JPEG or PNG on the
+desktop, then paste into a phone app that accepts images within two minutes.
+Keep the desktop connected and avoid copying another item before pasting.
+The plugin sends the bytes supplied by the host. For tools such as PixPin
+that copy a file, a compatible host can present one image file as PNG via
+the manifest's `image_files_as_images` setting. The plugin never opens paths.
+The host may reject an image below 16 MiB if the whole RPC exceeds its limit.
+
+For images, the host's sent state records local acceptance of the announcement.
+Check `status.txt` for `connected image_confirmed` to verify stream receipt.
+Check the pasted image in the target app separately.
 
 Both directions support nonempty UTF-8 plain text up to **3072 bytes**. Larger text
 is rejected intact. The host controls sensitive content and routing. Incoming

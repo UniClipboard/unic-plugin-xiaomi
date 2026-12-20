@@ -83,3 +83,14 @@ Copy the first on the phone, then paste into an empty local editor on the Mac.
 Copy the second on the Mac, then paste into an empty field on the phone.
 Compare each paste with the original on the sending device. Use fresh markers
 for every run to exclude stale clipboard contents and duplicate suppression.
+
+## Desktop image paste
+
+- `connected image_announced` means the local transport accepted the notice.
+  Paste in a phone app that accepts images while the desktop stays online.
+- `connected image_pair` and `connected image_port` identify authentication
+  and data channel setup. A failure suffix indicates the last failed step.
+- `connected image_confirmed` means the phone acknowledged the stream.
+  Check that the destination app actually inserted the picture.
+- If a screenshot appears as a file, use a host with image file projection
+  and enable image sync for the HyperOS channel. Copy a fresh image.
