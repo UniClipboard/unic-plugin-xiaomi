@@ -34,6 +34,7 @@ unverified. Run the [isolated check](docs/local-integration.md) first.
    removes the image after polling. It stores the new private key, certificates,
    account ID, computer identity and authenticated phone ID in `identity.json`.
    Protect that file as a credential. The plugin keeps sign-in tokens in memory.
+   Check `status.txt` beside the image for the last [sign-in or connection stage](docs/troubleshooting.md#sign-in-and-connection-status).
 5. Keep the configuration unchanged. A valid identity is restored automatically.
    A configuration change revokes the host's previous channel authorization.
    Disable the HyperOS channel to stop transfers.

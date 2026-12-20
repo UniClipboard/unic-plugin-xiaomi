@@ -18,7 +18,7 @@ import (
 
 const (
 	ID      = "unic.xiaomi"
-	Version = "0.1.0"
+	Version = "0.1.1"
 )
 const mime = "text/plain"
 
@@ -42,14 +42,14 @@ type Plugin struct {
 	Discover func(context.Context, *mesh.Identity) (mesh.Phone, error)
 	recv     receiver
 	login    bool
-	host     plugin.Host
-	cancel   context.CancelFunc
-	done     chan struct{}
-	mu       sync.Mutex
-	pending  *job
-	closed   bool
-	recent   [32]fingerprint
-	cursor   int
+
+	cancel  context.CancelFunc
+	done    chan struct{}
+	mu      sync.Mutex
+	pending *job
+	closed  bool
+	recent  [32]fingerprint
+	cursor  int
 }
 
 type fingerprint struct {
@@ -66,7 +66,7 @@ func (*Plugin) Spec() plugin.Spec {
 
 func (p *Plugin) SetReceiver(r plugin.Receiver) { p.recv, _ = r.(receiver) }
 
-func (p *Plugin) Init(_ context.Context, h plugin.Host, c plugin.Config) error {
+func (p *Plugin) Init(_ context.Context, _ plugin.Host, c plugin.Config) error {
 	for k, v := range c {
 		b, ok := v.(bool)
 		if !ok || k != "login" {
@@ -74,7 +74,7 @@ func (p *Plugin) Init(_ context.Context, h plugin.Host, c plugin.Config) error {
 		}
 		p.login = b
 	}
-	p.host = h
+
 	return nil
 }
 
@@ -198,27 +198,42 @@ func (p *Plugin) take() *job {
 
 func (p *Plugin) run(ctx context.Context) {
 	os.Remove(mesh.QR)
+	var status mesh.Status
+	status.Set("identity_restore")
 	i, e := mesh.Restore()
-	if errors.Is(e, os.ErrNotExist) && p.login {
-		i, e = mesh.Enroll(ctx, func() { p.host.Notify(ctx, "Scan login.png in the Xiaomi plugin data directory.") })
-	}
-	if e != nil {
-		if ctx.Err() == nil {
-			p.host.Notify(ctx, "Xiaomi identity unavailable. Check login settings.")
+	if errors.Is(e, os.ErrNotExist) {
+		if !p.login {
+			status.Set("login_disabled")
+			return
 		}
+		i, e = mesh.Enroll(ctx, &status)
+		if e != nil {
+			return
+		}
+	} else if e != nil {
+		status.Set("failed identity_restore invalid_or_unreadable")
 		return
 	}
+	defer status.Set("stopped")
 	delay := time.Second
 	for ctx.Err() == nil {
 		id := p.channel(ctx)
-		if id != "" {
+		if id == "" {
+			status.Set("waiting_for_channel")
+		} else {
+			status.Set("discovering")
 			phone, err := p.Discover(ctx, i)
 			if err == nil && p.channel(ctx) == id {
+				status.Set("mesh_handshake")
 				session, err := mesh.Connect(ctx, i, phone)
 				if err == nil {
 					delay = time.Second
+					status.Set("connected")
 					p.exchange(ctx, id, session)
+					status.Set("disconnected")
 					session.Close()
+				} else {
+					status.Set("failed mesh_handshake connection")
 				}
 			}
 		}

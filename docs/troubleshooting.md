@@ -14,3 +14,19 @@
   that the peer accepted or applied text.
 - Keep login images, account data, addresses and clipboard content out of
   issue reports. Report only the plugin revision and failed stage.
+
+## Sign-in and connection status
+
+Read `status.txt` in the plugin data directory after scanning. Background
+work runs outside the host notification RPC. No desktop popup is expected.
+The file records the last transition, so check that the plugin is running.
+It contains local stage and reason codes only, including HTTP status numbers.
+
+- `waiting_for_scan` means the QR image is ready.
+- `failed <stage> <reason>` identifies the last failure. A phone approval
+  still requires service login, token exchange, certificate issuance,
+  identity verification and local storage. Record the status before restart.
+- `waiting_for_channel` means identity setup finished. Check channel access.
+- `discovering` and `mesh_handshake` precede a connection.
+- `connected` means an authenticated Mesh session opened. It does not
+  confirm clipboard delivery.

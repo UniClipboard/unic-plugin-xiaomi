@@ -40,6 +40,10 @@ func TestMain(m *testing.M) {
 }
 
 func start(t *testing.T, ctx context.Context, dir string) *engine.Engine {
+	return startWithFailure(t, ctx, dir, "")
+}
+
+func startWithFailure(t *testing.T, ctx context.Context, dir, failure string) *engine.Engine {
 	t.Helper()
 	exe, e := os.Executable()
 	if e != nil {
@@ -51,7 +55,7 @@ func start(t *testing.T, ctx context.Context, dir string) *engine.Engine {
 	}
 	sum := sha256.Sum256(b)
 	spec := xiaomi.New().Spec()
-	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Config: plugin.Config{"login": true}, Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir}}}}})
+	eng, e := engine.New(ctx, engine.Options{DataDir: dir, Plugins: []api.PluginInstance{{Config: plugin.Config{"login": true}, Process: &api.PluginProcess{Path: exe, SHA256: hex.EncodeToString(sum[:]), Spec: spec, Args: []string{"-test.run=^$"}, Env: []string{"XIAOMI_SIM=1", "SIM_DIR=" + dir, "SIM_FAILURE=" + failure}}}}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -137,6 +141,7 @@ func TestHyperOS(t *testing.T) {
 	}
 	await(t, dir, "rejected-foreign")
 	await(t, dir, "ready")
+	awaitStatus(t, dir, "connected")
 	t.Log("QR, signed CSR, phone advert and authenticated Mesh passed")
 	large := strings.Repeat("界", 1024)
 	overflow := commitText(t, ctx, eng, "overflow", large+"x")
@@ -182,4 +187,34 @@ func TestHyperOS(t *testing.T) {
 		t.Fatal("disabled channel was queued")
 	}
 	t.Log("reconnect, restart without login and disabled channel passed")
+}
+
+func awaitStatus(t *testing.T, dir, want string) {
+	t.Helper()
+	path := filepath.Join(dir, "plugin-data", xiaomi.ID, "status.txt")
+	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
+		if b, e := os.ReadFile(path); e == nil && string(b) == want+"\n" {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("missing expected safe status", want)
+}
+func TestLoginDiagnostics(t *testing.T) {
+	for mode, want := range map[string]string{
+		"token": "failed service_token missing_token",
+		"cert":  "failed identity_verify subject",
+		"http":  "failed ca_request http_403",
+		"poll":  "failed qr_confirm rejected",
+		"save":  "failed identity_save write",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			dir := must(filepath.EvalSymlinks(t.TempDir()))
+			startWithFailure(t, t.Context(), dir, mode)
+			awaitStatus(t, dir, want)
+			if _, e := os.Stat(filepath.Join(dir, "plugin-data", xiaomi.ID, "login.png")); !os.IsNotExist(e) {
+				t.Fatal("QR retained")
+			}
+		})
+	}
 }

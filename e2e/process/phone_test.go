@@ -94,6 +94,7 @@ func cert(b []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFI
 
 func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 	check(!s.restored)
+	failure := os.Getenv("SIM_FAILURE")
 	var data string
 	h := http.Header{}
 	switch r.URL.Path {
@@ -108,9 +109,18 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/poll":
 		check(bytes.HasPrefix(must(os.ReadFile(mesh.QR)), []byte{137, 80, 78, 71}))
 		data = `{"code":0,"userId":"123","cUserId":"fixture","passToken":"synthetic"}`
+		if failure == "poll" {
+			data = `{"code":1,"description":"never-emit-this"}`
+		}
 	case "/sts":
+		if failure == "token" {
+			break
+		}
 		h.Add("Set-Cookie", "serviceToken=synthetic")
 	default:
+		if failure == "http" {
+			return &http.Response{StatusCode: 403, Header: h, Body: io.NopCloser(strings.NewReader("never-emit-this"))}, nil
+		}
 		check(r.Method == "POST" && r.ParseForm() == nil)
 		key := digest(append(secret, must(enc.DecodeString(r.Form.Get("_nonce")))...))
 		g := box(key)
@@ -122,6 +132,12 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 			block, _ := pem.Decode([]byte(v.CSR))
 			csr := must(x509.ParseCertificateRequest(block.Bytes))
 			check(csr.CheckSignature() == nil)
+			if failure == "cert" {
+				csr.Subject.CommonName = "never-emit-this"
+			}
+			if failure == "save" {
+				check(os.Mkdir("identity.json", 0700) == nil)
+			}
 			der = s.issue(csr.Subject, csr.PublicKey)
 		}
 		reply := must(json.Marshal(map[string]any{"code": 0, "result": map[string]string{"cert": string(cert(der))}}))

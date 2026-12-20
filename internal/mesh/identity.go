@@ -69,8 +69,11 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 	_, e = c.Verify(x509.VerifyOptions{Roots: i.roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
 	p := strings.Split(c.Subject.CommonName, ".")
 	key, ok := c.PublicKey.(*ecdsa.PublicKey)
-	if e != nil || !ok || key.Curve != elliptic.P256() || len(p) < 4 || short(p[2]) == "" || strings.Join(p[:4], ".") != subject(i.User, p[2], kind) {
-		return nil, "", invalid
+	if e != nil {
+		return nil, "", reason("chain")
+	}
+	if !ok || key.Curve != elliptic.P256() || len(p) < 4 || short(p[2]) == "" || strings.Join(p[:4], ".") != subject(i.User, p[2], kind) {
+		return nil, "", reason("subject")
 	}
 	return key, p[2], nil
 }
@@ -78,17 +81,20 @@ func (i *Identity) verify(data []byte, kind string) (*ecdsa.PublicKey, string, e
 func (i *Identity) validate() error {
 	ca, e := certificate(i.CA)
 	if e != nil || !ca.IsCA || i.User == "" || i.UUID == "" || i.Peer != "" && short(i.Peer) == "" {
-		return invalid
+		return reason("ca")
 	}
 	i.roots = x509.NewCertPool()
 	i.roots.AddCert(ca)
 	key, did, e := i.verify(i.Leaf, "14")
-	if e != nil || did != i.DID {
+	if e != nil {
+		return e
+	}
+	if did != i.DID {
 		return invalid
 	}
 	i.signer, e = x509.ParseECPrivateKey(i.Key)
 	if e != nil || !i.signer.PublicKey.Equal(key) {
-		return invalid
+		return reason("key_mismatch")
 	}
 	return nil
 }
