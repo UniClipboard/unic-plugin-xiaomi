@@ -262,7 +262,7 @@ type loginDriver struct {
 	cmd               api.ManagementCommand
 	dir, identity, id string
 	operation         string
-	saved             os.FileInfo
+	saved             [sha256.Size]byte
 	attempt           int
 	started           time.Time
 }
@@ -291,7 +291,7 @@ func (d *loginDriver) selectOperation(operation string) {
 	d.cmd.Subject = desc.Subject
 	d.operation = operation
 	if operation == "relogin" {
-		d.saved = must(os.Stat(d.identity))
+		d.saved = d.identityDigest()
 		stale := d.cmd
 		stale.Method, stale.Operation, stale.Request = "start", "login", rand.Text()
 		if result, err := d.eng.ManagePlugin(d.ctx, stale); err != nil || result.Status != "interrupted" {
@@ -300,11 +300,22 @@ func (d *loginDriver) selectOperation(operation string) {
 	}
 }
 
+// A peer pin writes the identity a second time. The OS can reuse the
+// original inode, so compare the synthetic file contents without logging them.
+func (d *loginDriver) identityDigest() [sha256.Size]byte {
+	d.t.Helper()
+	b, err := os.ReadFile(d.identity)
+	if err != nil {
+		d.t.Fatal("saved identity missing")
+	}
+	return sha256.Sum256(b)
+}
+
 func (d *loginDriver) unchanged() {
 	d.t.Helper()
-	if d.saved == nil {
+	if d.operation == "login" {
 		absent(d.t, d.identity)
-	} else if current, err := os.Stat(d.identity); err != nil || !os.SameFile(d.saved, current) || !d.saved.ModTime().Equal(current.ModTime()) {
+	} else if d.saved != d.identityDigest() {
 		d.t.Fatal("saved identity changed before completion")
 	}
 }
@@ -670,8 +681,11 @@ func TestSettingsRelogin(t *testing.T) {
 		t.Fatal("valid replacement failed")
 	}
 	await(t, dir, "link-3")
-	if file := must(os.Stat(d.identity)); os.SameFile(d.saved, file) || file.Mode().Perm()&0077 != 0 {
-		t.Fatal("missing private replacement")
+	if d.saved == d.identityDigest() {
+		t.Fatal("successful re-enrollment retained the previous identity")
+	}
+	if file, err := os.Stat(d.identity); err != nil || file.Mode().Perm()&0077 != 0 {
+		t.Fatal("replacement identity must be private")
 	}
 	commitText(t, ctx, eng, "new-link", "synthetic link check")
 	await(t, dir, "sent-3")
