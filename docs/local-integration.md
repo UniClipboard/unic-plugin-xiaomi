@@ -39,17 +39,24 @@ or a request for a different challenge.
 - `TestSettingsLogin` checks single-use reveal, absence of a QR file, refresh,
   stale submission, rejection, a late certificate after replacement, failed
   private storage, retry and authenticated connection.
-- `TestHyperOS` also restarts the process with a committed identity.
+- `TestSettingsRelogin` checks the operation after sign-in, delivery on
+  the previous link during approval, cancellation, denial, a late or invalid
+  certificate, disabled channel access, successful replacement and a restart
+  with a pending approval. The loopback phone checks the saved certificate
+  against the live session and accepts the same publication after replacement.
+- `TestUnusableIdentity` checks explicit recovery and cancellation with a
+  malformed file. `TestHyperOS` checks the operation after restoration.
 
-For a quick check, run the two settings cases without the long waits.
+For a quick check, run the settings cases without the long waits.
 
 ```sh
-go test -race -count=1 -v -run '^(TestQRScanOrder|TestSettingsLogin)$' ./e2e/process
+go test -race -count=1 -v -run '^(TestQRScanOrder|TestSettingsLogin|TestSettingsRelogin|TestUnusableIdentity)$' ./e2e/process
 ```
 
 For a complete run, use the following commands from a clean checkout.
 They add the 11-second observation without **Continue** and the real
-two-minute expiry. Use a fresh output directory for each run.
+two-minute expiry for both initial and replacement sign-in. Use a fresh
+output directory for each run.
 
 ```sh
 set -eu

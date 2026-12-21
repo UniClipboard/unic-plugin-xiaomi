@@ -1,6 +1,6 @@
 # Xiaomi HyperOS for UniClipboard
 
-**Plugin 0.1.30 requires UniClipboard 2.7.0 or later.**
+**Plugin 0.1.30 and later require UniClipboard 2.7.0 or later.**
 
 This backend syncs only short text and PNG or JPEG images with one same-account
 HyperOS phone. It does not transfer files or folders. You can turn off file
@@ -19,12 +19,12 @@ daemon. Other firmware and platforms may behave differently. Run the
 ## Setup for an authorized device
 
 1. Upgrade both UniClipboard Desktop and the service to 2.7.0 or later
-   before installing plugin 0.1.30. On earlier hosts, keep plugin 0.1.29
+   before installing the plugin. On earlier hosts, keep plugin 0.1.29
    (revision `f221a4b82`). The installer does not enforce the minimum version.
    Build a reviewed revision with Go 1.27.4 or later.
 
    ```sh
-   unic plugin install https://github.com/UniClipboard/unic-plugin-xiaomi --ref REVISION --build
+   unic plugin install https://github.com/mkdir700/unic-plugin-xiaomi --ref REVISION --build
    ```
 
 2. Enable interconnect on one phone. Use the same trusted IPv4 LAN. Only one
@@ -32,14 +32,18 @@ daemon. Other firmware and platforms may behave differently. Run the
 3. In Desktop, open **Plugins → Xiaomi HyperOS**.
    Enable the plugin and restart the service if requested. Check that the
    HyperOS channel is enabled. An existing valid identity connects automatically.
-4. If signed out, select **小米手机扫码登录** in plugin settings. Keep the code private.
-   In a build from this revision, you can scan as soon as the code appears.
+4. Select **小米手机扫码登录** for first sign-in. If you have a saved identity,
+   select **重新扫码登录** to replace it. Uninstalling preserves the identity.
+   Older Desktop builds may show both buttons. Only the applicable one works.
+   Keep the code private. Scan as soon as the code appears.
    Approve in Xiaomi Account on the phone. If Desktop shows **Continue**,
    select it after approval to finish signing in. Keep the dialog open until
    Desktop reports the result.
    Use **Refresh** to replace the challenge or **Close** to cancel. Each attempt
    lasts up to two minutes. After failure or expiry, start sign-in again.
-   Desktop displays the code in memory. Never copy or capture a real code.
+   The existing connection can keep syncing while you scan. Cancellation,
+   expiry and failure preserve the previous identity. A successful replacement
+   starts a new phone connection. Never copy or capture a real code.
 5. Completion means the plugin verified and saved the identity. Discovery
    starts automatically. Check [connection status](docs/troubleshooting.md#sign-in-and-connection-status)
    separately. Protect `plugin-data/unic.xiaomi/identity.json` as a credential.
@@ -75,7 +79,7 @@ plugin cannot confirm that the phone applied the text.
 
 - [Design and failure inventory](docs/architecture.md)
 - [Troubleshooting](docs/troubleshooting.md)
-- The Go SDK is pinned to [UniClipboard b8687fb1](https://github.com/UniClipboard/UniClipboard/tree/b8687fb1eab0776e48f1a785dcf2441f939b6c94).
+- The Go SDK is pinned to [UniClipboard 1f2670cbe](https://github.com/UniClipboard/UniClipboard/tree/1f2670cbe7c56ceefe96b08a047a15809959628a).
   [SyncClipboard db96153a](https://github.com/UniClipboard/unic-plugin-syncclipboard/tree/db96153a9005b06cbf38d6900366a1733c58faed)
   served as a host integration reference.
 - The protocol implementation adapts the MIT-licensed identity, discovery,

@@ -8,15 +8,19 @@ type reason string
 
 func (r reason) Error() string { return string(r) }
 
-// Status belongs to the single session worker. Keep only the latest transition.
+// The active session owns the latest transition. A concurrent re-enrollment
+// passes nil to leave the connection status intact until the handoff.
 type Status struct{ last string }
 
 func (s *Status) Set(value string) {
-	if s.last != value && privateFile("status.txt", []byte(value+"\n")) == nil {
+	if s != nil && s.last != value && privateFile("status.txt", []byte(value+"\n")) == nil {
 		s.last = value
 	}
 }
 func (s *Status) Fail(err error) {
+	if s == nil {
+		return
+	}
 	code, ok := err.(reason)
 	if !ok {
 		code = "invalid_response"

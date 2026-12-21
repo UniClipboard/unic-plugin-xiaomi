@@ -63,7 +63,10 @@ not change the local sign-in state or authorize a clipboard read.
 ## Settings enrollment
 
 The plugin pins UniClipboard at `1f2670cbe7c56ceefe96b08a047a15809959628a`.
-The manifest and SDK declare the same instance-scoped `login` operation.
+The manifest and SDK declare `login` and `relogin` on each instance. Startup
+checks local state before answering the first management request. Only a
+missing identity enables `login`. A saved or invalid identity enables only
+`relogin`. The host retains private data on uninstall.
 Engine owns request deduplication, single-use reveal, revision checks and expiry.
 The signed-out worker makes no account requests until a login starts.
 
@@ -84,6 +87,18 @@ exchanging credentials, requesting certificates or saving an identity.
 **Continue** only acknowledges the display. The plugin verifies the identity
 and checks channel access before committing it.
 
-One worker serializes enrollment and Mesh sessions. Cancellation and replacement
-invalidate the attempt under the same lock as the atomic private file commit.
-Closing the dialog cannot undo a completed remote action.
+A single enrollment worker serves both operations. The existing Mesh session
+continues to sync while a replacement awaits approval. It owns `status.txt`
+during that time. The dialog reports progress for the pending sign-in.
+
+Once the candidate passes verification and channel authorization, the worker
+stops and joins the old session so a late peer pin cannot overwrite the new
+identity. It rechecks channel access and attempt ownership. Cancellation
+and refresh share a lock with the atomic file replacement. A failed save
+restarts the previous session. An interrupted attempt leaves the last
+committed identity available on restart. Closing the dialog cannot undo
+a completed remote action.
+
+Submissions retain their original session through payload reads. A session
+change fails pending work and discards its image offer. A successful identity
+change clears the echo history before connecting to the next phone.

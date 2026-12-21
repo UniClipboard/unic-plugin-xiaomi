@@ -25,14 +25,14 @@ func (p *Plugin) Manage(_ context.Context, req plugin.ManagementRequest) (plugin
 	defer p.authMu.Unlock()
 	var empty plugin.ManagementResult
 	if req.Method == "describe" {
-		if p.canLogin {
-			empty.Available = []string{"login"}
+		if p.operation != "" && p.lifetime.Err() == nil {
+			empty.Available = []string{p.operation}
 		}
 		return empty, nil
 	}
 	a := p.active
 	if req.Method == "start" {
-		if req.Operation != "login" || req.Run == "" || !p.canLogin || p.lifetime.Err() != nil {
+		if req.Operation == "" || req.Operation != p.operation || req.Run == "" || p.lifetime.Err() != nil {
 			return empty, plugin.ErrInvalidArgument
 		}
 		if a != nil {
@@ -72,15 +72,12 @@ func (p *Plugin) Manage(_ context.Context, req plugin.ManagementRequest) (plugin
 	return a.result, nil
 }
 
-func (p *Plugin) awaitLogin(ctx context.Context, status *mesh.Status) *mesh.Identity {
-	p.authMu.Lock()
-	p.canLogin = true
-	p.authMu.Unlock()
+func (p *Plugin) awaitLogin(ctx context.Context, status *mesh.Status) (*attempt, *mesh.Identity) {
 	for {
 		var a *attempt
 		select {
 		case <-ctx.Done():
-			return nil
+			return nil, nil
 		case a = <-p.requests:
 		}
 		if a.ctx.Err() != nil {
@@ -90,32 +87,43 @@ func (p *Plugin) awaitLogin(ctx context.Context, status *mesh.Status) *mesh.Iden
 			p.authMu.Lock()
 			defer p.authMu.Unlock()
 			if p.active == a && a.ctx.Err() == nil {
-				a.result = plugin.ManagementResult{Status: "running", Kind: "display", Step: "scan", QR: qr, Text: "请使用小米手机扫码，并在手机上确认登录。"}
+				text := "请使用小米手机扫码，并在手机上确认登录。"
+				if p.operation == "relogin" {
+					text = "请使用小米手机扫码并确认。登录成功后将替换当前登录身份。"
+				}
+				a.result = plugin.ManagementResult{Status: "running", Kind: "display", Step: "scan", QR: qr, Text: text}
 			}
 		}, a.ack)
 		if err == nil && p.channel(a.ctx, "") == "" {
 			status.Set("failed channel unavailable")
 			err = plugin.ErrInvalidArgument
 		}
+		if err == nil && a.ctx.Err() == nil {
+			return a, i
+		}
 		p.authMu.Lock()
-		if p.active != a || a.result.Status != "running" {
-			p.authMu.Unlock()
-			continue
+		if p.active == a && a.result.Status == "running" {
+			a.cancel()
+			a.result = plugin.ManagementResult{Status: "failed", Effect: "unknown"}
 		}
-		if err == nil {
-			err = a.ctx.Err()
-		}
-		if err == nil {
-			err = i.Save(status)
-		}
-		a.cancel()
-		if err == nil {
-			p.canLogin = false
-			a.result = plugin.ManagementResult{Status: "succeeded", Effect: "local"}
-			p.authMu.Unlock()
-			return i
-		}
-		a.result = plugin.ManagementResult{Status: "failed", Effect: "unknown"}
 		p.authMu.Unlock()
 	}
+}
+
+func (p *Plugin) commitLogin(a *attempt, i *mesh.Identity, status *mesh.Status) bool {
+	// Cancellation, refresh or a channel policy change can race teardown.
+	allowed := p.channel(a.ctx, "") != ""
+	p.authMu.Lock()
+	defer p.authMu.Unlock()
+	if p.active != a || a.result.Status != "running" {
+		return false
+	}
+	defer a.cancel()
+	if a.ctx.Err() != nil || !allowed || i.Save(status) != nil {
+		a.result = plugin.ManagementResult{Status: "failed", Effect: "unknown"}
+		return false
+	}
+	p.operation = "relogin"
+	a.result = plugin.ManagementResult{Status: "succeeded", Effect: "local"}
+	return true
 }
