@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,7 +142,7 @@ func runHyperOS(t *testing.T, mode string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	exerciseLogin(t, ctx, eng, dir, false)
+	exerciseLogin(t, ctx, eng, dir)
 	await(t, dir, "rejected-foreign")
 	await(t, dir, "ready")
 	awaitStatus(t, dir, "connected")
@@ -224,7 +225,7 @@ func TestLoginDiagnostics(t *testing.T) {
 			if _, err := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
 				t.Fatal(err)
 			}
-			exerciseLogin(t, t.Context(), eng, dir, false)
+			exerciseLogin(t, t.Context(), eng, dir)
 			awaitStatus(t, dir, want)
 			if _, e := os.Stat(filepath.Join(dir, "plugin-data", xiaomi.ID, "login.png")); !os.IsNotExist(e) {
 				t.Fatal("QR retained")
@@ -239,7 +240,7 @@ func TestLegacyIssuer(t *testing.T) {
 	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
 		t.Fatal(e)
 	}
-	exerciseLogin(t, t.Context(), eng, dir, false)
+	exerciseLogin(t, t.Context(), eng, dir)
 	awaitStatus(t, dir, "connected")
 }
 func TestDiscoveryAccount(t *testing.T) {
@@ -248,12 +249,235 @@ func TestDiscoveryAccount(t *testing.T) {
 	if _, e := eng.AddChannel(t.Context(), api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); e != nil {
 		t.Fatal(e)
 	}
-	exerciseLogin(t, t.Context(), eng, dir, false)
+	exerciseLogin(t, t.Context(), eng, dir)
 	awaitStatus(t, dir, "discovering account_mismatch")
 }
 
-// Exercise the same command sequence as Desktop, including a lost challenge,
-// rejected authorization, late certificate, failed local commit and retry.
+// loginDriver follows Desktop's management sequence against a real process.
+type loginDriver struct {
+	t                 *testing.T
+	ctx               context.Context
+	eng               *engine.Engine
+	cmd               api.ManagementCommand
+	dir, identity, id string
+	attempt           int
+	started           time.Time
+}
+
+func newLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string) *loginDriver {
+	t.Helper()
+	d := &loginDriver{t: t, ctx: ctx, eng: eng, dir: dir, identity: filepath.Join(dir, "plugin-data", xiaomi.ID, "identity.json"),
+		cmd: api.ManagementCommand{Instance: xiaomi.ID, Authorization: rand.Text() + rand.Text(), Profile: "instance-display-wait-v1"}}
+	// Start returns before the worker checks for a saved identity.
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
+		desc := d.call("describe")
+		if len(desc.Available) == 1 && desc.Available[0] == "login" {
+			d.cmd.Subject = desc.Subject
+			return d
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("login missing")
+	return nil
+}
+
+func (d *loginDriver) call(method string) api.ManagementSnapshot {
+	d.t.Helper()
+	d.cmd.Method, d.cmd.Request = method, rand.Text()
+	out, err := d.eng.ManagePlugin(d.ctx, d.cmd)
+	if err != nil || method != "reveal" && (out.QR != "" || out.Text != "") {
+		d.t.Fatal("management call failed or disclosed challenge", method)
+	}
+	return out
+}
+
+func (d *loginDriver) wait() api.ManagementSnapshot {
+	d.t.Helper()
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
+		if out := d.call("read"); out.Kind != "wait" {
+			return out
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	d.t.Fatal("management timeout")
+	return api.ManagementSnapshot{}
+}
+
+func (d *loginDriver) signal(event string) {
+	d.t.Helper()
+	if err := os.WriteFile(filepath.Join(d.dir, event+"-"+d.id), nil, 0600); err != nil {
+		d.t.Fatal("cannot signal phone")
+	}
+}
+
+func absent(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("unexpected", filepath.Base(path))
+	}
+}
+
+func (d *loginDriver) start(events ...string) {
+	d.t.Helper()
+	absent(d.t, d.identity)
+	d.attempt++
+	d.id = strconv.Itoa(d.attempt)
+	for _, event := range events {
+		d.signal(event)
+	}
+	d.cmd.ManagementRequest = plugin.ManagementRequest{Operation: "login"}
+	d.started = time.Now()
+	d.cmd.Run = d.call("start").Run
+}
+
+func (d *loginDriver) reveal() {
+	d.t.Helper()
+	out := d.wait()
+	if out.Kind != "display" || out.Expires <= time.Now().UnixMilli() {
+		d.t.Fatal("challenge missing")
+	}
+	if _, err := os.Stat(filepath.Join(d.dir, "written-"+d.id)); err != nil {
+		d.t.Fatal("no matching poll at display (simulated 70036)")
+	}
+	d.cmd.Revision, d.cmd.Step = out.Revision, out.Step
+	if d.call("reveal").QR != "https://account.xiaomi.com/synthetic/"+d.id {
+		d.t.Fatal("stale challenge")
+	}
+	if _, err := d.eng.ManagePlugin(d.ctx, d.cmd); err == nil {
+		d.t.Fatal("second reveal")
+	}
+	absent(d.t, filepath.Join(filepath.Dir(d.identity), "login.png"))
+	d.t.Log("start to reveal", time.Since(d.started))
+	d.cmd.Acknowledge = true
+}
+
+func (d *loginDriver) cancel() {
+	d.t.Helper()
+	if d.call("cancel").Status != "cancelled" {
+		d.t.Fatal("cancel")
+	}
+	absent(d.t, d.identity)
+}
+
+func exerciseLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string) {
+	t.Helper()
+	d := newLogin(t, ctx, eng, dir)
+	d.start()
+	d.reveal()
+	d.signal("phone")
+	d.call("submit")
+	d.wait()
+}
+
+func TestQRScanOrder(t *testing.T) {
+	orders := []string{"scan-first", "continue-first", "http2", "slow-connect", "slow-write", "failed-write", "cancel-write", "cancel-after-scan", "restart-pending"}
+	if os.Getenv("XIAOMI_E2E_EXPIRY") == "1" {
+		orders = append(orders, "idle")
+	}
+	for _, order := range orders {
+		t.Run(order, func(t *testing.T) {
+			dir := must(filepath.EvalSymlinks(t.TempDir()))
+			ctx := t.Context()
+			eng := startWithFailure(t, ctx, dir, "order")
+			if _, err := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
+				t.Fatal(err)
+			}
+			d := newLogin(t, ctx, eng, dir)
+			switch order {
+			case "slow-connect", "slow-write", "failed-write", "cancel-write":
+				if order == "slow-connect" {
+					d.start("hold-dial")
+					await(t, dir, "dialing-1")
+				} else {
+					d.start("hold")
+					await(t, dir, "writing-1")
+				}
+				for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); {
+					if d.call("read").Kind != "wait" {
+						t.Fatal("display before write completed")
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				absent(t, filepath.Join(dir, "written-1"))
+				if order == "cancel-write" {
+					d.cancel()
+					await(t, dir, "stopped-1")
+					return
+				}
+				if order == "failed-write" {
+					d.signal("fail")
+					d.signal("release")
+					if d.wait().Status != "failed" {
+						t.Fatal("failed write offered a challenge")
+					}
+					absent(t, filepath.Join(dir, "written-1"))
+					absent(t, d.identity)
+					return
+				}
+				d.signal("release")
+			case "http2":
+				d.start("http2")
+				await(t, dir, "written-1")
+			default:
+				d.start()
+			}
+			d.reveal()
+			if order == "idle" {
+				time.Sleep(11 * time.Second)
+				await(t, dir, "received-1")
+				t.Log("one matching poll before Continue after 11s")
+			}
+			if order == "continue-first" {
+				d.call("submit")
+				if retry, err := eng.ManagePlugin(ctx, d.cmd); err != nil || retry.Kind != "wait" {
+					t.Fatal("lost receipt replay")
+				}
+				d.cmd.Request = rand.Text()
+				if _, err := eng.ManagePlugin(ctx, d.cmd); err == nil {
+					t.Fatal("duplicate receipt accepted")
+				}
+				absent(t, d.identity)
+				absent(t, filepath.Join(dir, "exchange-1"))
+				d.signal("phone")
+			} else {
+				d.signal("phone")
+				awaitStatus(t, dir, "qr_confirm")
+				if d.call("read").Kind != "display" {
+					t.Fatal("advanced without Continue")
+				}
+				absent(t, filepath.Join(dir, "exchange-1"))
+				absent(t, d.identity)
+				switch order {
+				case "cancel-after-scan":
+					d.cancel()
+					return
+				case "restart-pending":
+					if err := eng.Close(ctx); err != nil {
+						t.Fatal("shutdown with pending approval")
+					}
+					restarted := startWithFailure(t, ctx, dir, "order")
+					awaitStatus(t, dir, "signed_out")
+					fresh := newLogin(t, ctx, restarted, dir)
+					if fresh.cmd.Subject == d.cmd.Subject {
+						t.Fatal("reused generation")
+					}
+					d.cmd.Method, d.cmd.Request = "submit", rand.Text()
+					if _, err := restarted.ManagePlugin(ctx, d.cmd); err == nil {
+						t.Fatal("accepted pre-restart receipt")
+					}
+					absent(t, d.identity)
+					return
+				}
+				d.call("submit")
+			}
+			if d.wait().Status != "succeeded" {
+				t.Fatal("login failed")
+			}
+		})
+	}
+}
+
+// Exercise refresh, rejection, stale work, a failed local commit and retry.
 func TestSettingsLogin(t *testing.T) {
 	dir := must(filepath.EvalSymlinks(t.TempDir()))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -263,123 +487,74 @@ func TestSettingsLogin(t *testing.T) {
 	if _, err := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"}); err != nil {
 		t.Fatal(err)
 	}
-	exerciseLogin(t, ctx, eng, dir, true)
-}
-
-func exerciseLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string, full bool) {
-	t.Helper()
-	cmd := api.ManagementCommand{Instance: xiaomi.ID, Authorization: rand.Text() + rand.Text(), Profile: "instance-display-wait-v1"}
-	call := func(method string) api.ManagementSnapshot {
-		t.Helper()
-		cmd.Method = method
-		cmd.Request = rand.Text()
-		out, err := eng.ManagePlugin(ctx, cmd)
-		if err != nil || method != "reveal" && (out.QR != "" || out.Text != "") {
-			t.Fatal("management call failed or disclosed challenge", method)
-		}
-		return out
-	}
-	desc := call("describe")
-	if len(desc.Available) != 1 || desc.Available[0] != "login" {
-		t.Fatal("login missing")
-	}
-	cmd.Subject = desc.Subject
-	wait := func() api.ManagementSnapshot {
-		t.Helper()
-		for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
-			out := call("read")
-			if out.Kind != "wait" {
-				return out
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		t.Fatal("management timeout")
-		return api.ManagementSnapshot{}
-	}
-	root := filepath.Join(dir, "plugin-data", xiaomi.ID)
-	identity := filepath.Join(root, "identity.json")
-	start := func() {
-		t.Helper()
-		if _, err := os.Stat(identity); !os.IsNotExist(err) {
-			t.Fatal("premature identity")
-		}
-		cmd.ManagementRequest = plugin.ManagementRequest{Operation: "login"}
-		before := time.Now()
-		cmd.Run = call("start").Run
-		out := wait()
-		cmd.Revision, cmd.Step = out.Revision, out.Step
-		if out.Kind != "display" || out.Expires <= time.Now().UnixMilli() || call("reveal").QR != "https://account.xiaomi.com/synthetic" {
-			t.Fatal("challenge missing")
-		}
-		if _, err := eng.ManagePlugin(ctx, cmd); err == nil {
-			t.Fatal("second reveal")
-		}
-		if _, err := os.Stat(filepath.Join(root, "login.png")); !os.IsNotExist(err) {
-			t.Fatal("file challenge")
-		}
-		t.Log("start to reveal", time.Since(before))
-		cmd.Acknowledge = true
-	}
-	if !full {
-		start()
-		call("submit")
-		wait()
-		return
-	}
+	d := newLogin(t, ctx, eng, dir)
 	if os.Getenv("XIAOMI_E2E_EXPIRY") == "1" {
-		start()
-		time.Sleep(time.Until(time.UnixMilli(call("read").Expires)) + 200*time.Millisecond)
-		if call("read").Status != "interrupted" {
+		d.start()
+		d.reveal()
+		time.Sleep(time.Until(time.UnixMilli(d.call("read").Expires)) + 200*time.Millisecond)
+		if d.call("read").Status != "interrupted" {
 			t.Fatal("expired challenge still active")
 		}
-		cmd.Method, cmd.Request = "submit", rand.Text()
-		if _, err := eng.ManagePlugin(ctx, cmd); err == nil {
+		d.cmd.Method, d.cmd.Request = "submit", rand.Text()
+		if _, err := eng.ManagePlugin(ctx, d.cmd); err == nil {
 			t.Fatal("expired submit")
 		}
+		await(t, dir, "stopped-"+d.id)
+		absent(t, d.identity)
 		t.Log("expired challenge rejected")
 	}
-	start()
-	stale := cmd
-	if call("cancel").Status != "cancelled" {
-		t.Fatal("cancel")
-	}
-	start()
+	d.start()
+	d.reveal()
+	stale, oldID := d.cmd, d.id
+	d.cancel()
+	d.start("deny")
+	await(t, dir, "stopped-"+oldID)
+	d.reveal()
 	stale.Method, stale.Request = "submit", rand.Text()
 	if _, err := eng.ManagePlugin(ctx, stale); err == nil {
 		t.Fatal("stale submit")
 	}
-	call("submit")
-	if wait().Status != "failed" {
+	t.Log("refresh stopped the old poll and rejected its receipt")
+	d.signal("phone")
+	d.call("submit")
+	if d.wait().Status != "failed" {
 		t.Fatal("rejection")
 	}
-	start()
-	call("submit")
+	d.start("delay-cert")
+	d.reveal()
+	d.signal("phone")
+	d.call("submit")
 	await(t, dir, "pending")
-	if call("cancel").Status != "cancelled" {
-		t.Fatal("late cancel")
-	}
+	d.cancel()
+	d.start()
+	d.signal("release-cert")
 	await(t, dir, "late")
-	start()
-	if err := os.Mkdir(identity, 0700); err != nil {
+	d.reveal()
+	absent(t, d.identity)
+	t.Log("late certificate could not commit or replace the new challenge")
+	if err := os.Mkdir(d.identity, 0700); err != nil {
 		t.Fatal(err)
 	}
-	call("submit")
-	if wait().Status != "failed" {
+	d.signal("phone")
+	d.call("submit")
+	if d.wait().Status != "failed" {
 		t.Fatal("save failure")
 	}
-	if err := os.Remove(identity); err != nil {
+	if err := os.Remove(d.identity); err != nil {
 		t.Fatal(err)
 	}
-	start()
-	call("submit")
-	if wait().Status != "succeeded" {
+	d.start()
+	d.reveal()
+	d.signal("phone")
+	d.call("submit")
+	if d.wait().Status != "succeeded" {
 		t.Fatal("retry")
 	}
-	if info, err := os.Stat(identity); err != nil || info.Mode().Perm()&0077 != 0 {
+	if info, err := os.Stat(d.identity); err != nil || info.Mode().Perm()&0077 != 0 {
 		t.Fatal("private identity missing")
 	}
 	awaitStatus(t, dir, "connected")
-	if len(call("describe").Available) != 0 {
+	if len(d.call("describe").Available) != 0 {
 		t.Fatal("unexpected replacement login")
 	}
 }

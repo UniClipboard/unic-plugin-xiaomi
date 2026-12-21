@@ -65,10 +65,25 @@ not change the local sign-in state or authorize a clipboard read.
 The plugin pins UniClipboard at `1f2670cbe7c56ceefe96b08a047a15809959628a`.
 The manifest and SDK declare the same instance-scoped `login` operation.
 Engine owns request deduplication, single-use reveal, revision checks and expiry.
-Desktop can acknowledge QR display automatically and keep the code visible
-while waiting for phone approval. The acknowledgement grants no authority. The plugin
-then polls Xiaomi, verifies the certificate and checks host channel access.
+The signed-out worker makes no account requests until a login starts.
+
+Each attempt has one two-minute deadline. The worker sends the long poll
+from the same Xiaomi response as the QR link. The host sees a wait step
+until that request has been written successfully. A successful local write
+cannot prove when the remote service registered the poll.
+
+For a bodyless HTTP/1.1 GET, Go can invoke `WroteRequest` before flushing
+the transport buffer. An empty identity stream makes the transport flush
+the headers before reporting success. The GET carries no data or chunk
+framing. Only the poll has this trace. The first successful callback can
+publish its own challenge once while the attempt is current.
+
+Phone approval and the host's display acknowledgement can arrive in either
+order. The plugin keeps an early approval in memory. It waits for both before
+exchanging credentials, requesting certificates or saving an identity.
+**Continue** only acknowledges the display. The plugin verifies the identity
+and checks channel access before committing it.
+
 One worker serializes enrollment and Mesh sessions. Cancellation and replacement
 invalidate the attempt under the same lock as the atomic private file commit.
-A completed remote action cannot be rolled back by closing the dialog.
-A signed-out worker rejects publications and waits without polling Xiaomi.
+Closing the dialog cannot undo a completed remote action.

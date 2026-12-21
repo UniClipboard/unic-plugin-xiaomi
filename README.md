@@ -33,9 +33,10 @@ daemon. Other firmware and platforms may behave differently. Run the
    Enable the plugin and restart the service if requested. Check that the
    HyperOS channel is enabled. An existing valid identity connects automatically.
 4. If signed out, select **小米手机扫码登录** in plugin settings. Keep the code private.
-   Scan it with Xiaomi Account and approve on the phone. Desktop builds
-   with automatic QR acknowledgement show **登录成功** in the same dialog.
-   On the original #3403 host, select **Continue** after phone approval.
+   In a build from this revision, you can scan as soon as the code appears.
+   Approve in Xiaomi Account on the phone. If Desktop shows **Continue**,
+   select it after approval to finish signing in. Keep the dialog open until
+   Desktop reports the result.
    Use **Refresh** to replace the challenge or **Close** to cancel. Each attempt
    lasts up to two minutes. After failure or expiry, start sign-in again.
    Desktop displays the code in memory. Never copy or capture a real code.

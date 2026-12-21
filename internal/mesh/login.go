@@ -14,9 +14,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,7 +35,7 @@ type cloud struct {
 	token, cuid string
 }
 
-func (c *cloud) request(ctx context.Context, endpoint string, form url.Values, cookies map[string]string) ([]byte, map[string]string, error) {
+func (c *cloud) request(ctx context.Context, endpoint string, form url.Values, cookies map[string]string, written func()) ([]byte, map[string]string, error) {
 	method := "GET"
 	agent := "HyperConnect/1.0"
 	if form != nil {
@@ -59,6 +61,21 @@ func (c *cloud) request(ctx context.Context, endpoint string, form url.Values, c
 		req.Header.Set("X-XIAOMI-PROTOCAL-FLAG", "PROTOCAL-HTTPS")
 		req.Header.Set("MIOT-ENCRYPT-ALGORITHM", "ENCRYPT-AES")
 		req.Header.Set("SHA-ALGORITHM", "HASH-SHA256")
+	}
+	if written != nil {
+		// A bodyless HTTP/1.1 GET can fire WroteRequest before the final
+		// buffered flush. An empty identity stream makes net/http flush the
+		// headers first, without adding a body or chunk framing on the wire.
+		req.Body = io.NopCloser(http.NoBody)
+		req.GetBody = nil
+		req.TransferEncoding = []string{"identity"}
+		publish := sync.OnceFunc(written)
+		trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				publish()
+			}
+		}}
+		req = req.WithContext(httptrace.WithClientTrace(ctx, trace))
 	}
 	res, e := c.client.Do(req)
 	if e != nil {
@@ -88,8 +105,8 @@ type reply struct {
 	Code                                                                *int
 }
 
-func (c *cloud) get(ctx context.Context, u string, cookies map[string]string) (reply, map[string]string, error) {
-	b, h, e := c.request(ctx, u, nil, cookies)
+func (c *cloud) get(ctx context.Context, u string, cookies map[string]string, written func()) (reply, map[string]string, error) {
+	b, h, e := c.request(ctx, u, nil, cookies, written)
 	var v reply
 	if e != nil {
 		return v, nil, e
@@ -108,9 +125,9 @@ func accountURL(s string) bool {
 // Passport mandates SHA-1 for these two legacy request fields.
 func passportDigest(s string) string { h := sha1.Sum([]byte(s)); return b64.EncodeToString(h[:]) }
 
-func (c *cloud) login(ctx context.Context, display func(string) error) (string, error) {
+func (c *cloud) login(ctx context.Context, display func(string), ack <-chan struct{}) (string, error) {
 	c.status.Set("qr_init")
-	init, _, e := c.get(ctx, passport+service, nil)
+	init, _, e := c.get(ctx, passport+service, nil, nil)
 	if e != nil {
 		return "", e
 	}
@@ -119,18 +136,15 @@ func (c *cloud) login(ctx context.Context, display func(string) error) (string, 
 	}
 	q := url.Values{"_group": {"DEFAULT"}, "_qrsize": {"240"}, "qs": {init.QS}, "bizDeviceType": {""}, "callback": {init.Callback}, "_hasLogo": {"false"}, "theme": {""}, "_dc": {strconv.FormatInt(time.Now().UnixMilli(), 10)}, "sid": {"miconnect"}}
 	c.status.Set("qr_create")
-	session, _, e := c.get(ctx, passport+"/longPolling/loginUrl?"+q.Encode(), nil)
+	session, _, e := c.get(ctx, passport+"/longPolling/loginUrl?"+q.Encode(), nil, nil)
 	if e != nil {
 		return "", e
 	}
-	if session.Code == nil || *session.Code != 0 || !accountURL(session.LoginURL) || !accountURL(session.LP) {
+	if session.Code == nil || *session.Code != 0 || len(session.LoginURL) > 2048 || !accountURL(session.LoginURL) || !accountURL(session.LP) {
 		return "", invalid
 	}
 	c.status.Set("waiting_for_scan")
-	if err := display(session.LoginURL); err != nil {
-		return "", err
-	}
-	a, _, e := c.get(ctx, session.LP, nil)
+	a, _, e := c.get(ctx, session.LP, nil, func() { display(session.LoginURL) })
 	c.status.Set("qr_confirm")
 	if e != nil {
 		return "", e
@@ -141,10 +155,20 @@ func (c *cloud) login(ctx context.Context, display func(string) error) (string, 
 	if a.UserID == "" || a.PassToken == "" {
 		return "", reason("missing_fields")
 	}
+	// A phone approval and a host acknowledgement may arrive in either order.
+	// Keep the reply in memory until the same attempt has both.
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-ack:
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	user := a.UserID.String()
 	device := fmt.Sprintf("wb_%x", random(16))
 	c.status.Set("service_login")
-	l, h, e := c.get(ctx, passport+service+"&_locale=zh_CN&_snsNone=true", map[string]string{"passToken": a.PassToken, "userId": user, "cUserId": a.CUserID, "deviceId": device, "uDevId": passportDigest(user + device), "locale": "zh_CN"})
+	l, h, e := c.get(ctx, passport+service+"&_locale=zh_CN&_snsNone=true", map[string]string{"passToken": a.PassToken, "userId": user, "cUserId": a.CUserID, "deviceId": device, "uDevId": passportDigest(user + device), "locale": "zh_CN"}, nil)
 	if e != nil {
 		return "", e
 	}
@@ -170,7 +194,7 @@ func (c *cloud) login(ctx context.Context, display func(string) error) (string, 
 	params.Set("_userIdNeedEncrypt", "true")
 	u.RawQuery = params.Encode()
 	c.status.Set("service_token")
-	_, h, e = c.request(ctx, u.String(), nil, nil)
+	_, h, e = c.request(ctx, u.String(), nil, nil, nil)
 	if e != nil {
 		return "", e
 	}
@@ -202,7 +226,7 @@ func (c *cloud) cert(ctx context.Context, method string, payload any) ([]byte, e
 	salt := rand.Text()[:10]
 	sig := hash([]byte("POST&" + path + method + "&data=" + data + "&rc4_hash__=" + salt + "&" + b64.EncodeToString(key)))
 	form := url.Values{"_nonce": {b64.EncodeToString(nonce)}, "data": {data}, "rc4_hash__": {salt}, "signature": {b64.EncodeToString(sig)}}
-	b, _, e := c.request(ctx, "https://idm.api.io.mi.com/app"+path+method, form, map[string]string{"serviceToken": c.token, "cUserId": c.cuid})
+	b, _, e := c.request(ctx, "https://idm.api.io.mi.com/app"+path+method, form, map[string]string{"serviceToken": c.token, "cUserId": c.cuid}, nil)
 	if e != nil {
 		return nil, e
 	}
@@ -230,7 +254,7 @@ func (c *cloud) cert(ctx context.Context, method string, payload any) ([]byte, e
 	return []byte(result.Result.Cert), nil
 }
 
-func Enroll(ctx context.Context, status *Status, display func(string) error) (identity *Identity, err error) {
+func Enroll(ctx context.Context, status *Status, display func(string), ack <-chan struct{}) (identity *Identity, err error) {
 	defer func() {
 		if err != nil {
 			status.Fail(err)
@@ -239,7 +263,7 @@ func Enroll(ctx context.Context, status *Status, display func(string) error) (id
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	c := cloud{status: status, client: http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	user, e := c.login(ctx, display)
+	user, e := c.login(ctx, display, ack)
 	if e != nil {
 		return nil, e
 	}

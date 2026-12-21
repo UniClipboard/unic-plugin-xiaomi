@@ -25,21 +25,45 @@ firmware compatibility. No OS clipboard adapter or multicast discovery runs.
 
 ## Settings sign-in
 
-`TestSettingsLogin` extends the process suite. Engine drives the Desktop
-management sequence against a real child process and a synthetic Xiaomi
-transport. The test checks one-use reveal, absence of a QR file, refresh,
-stale submission, rejection, a late certificate after cancellation, a failed
-private write, retry and authenticated loopback connection. The start-to-reveal
-measurement includes test polling and excludes Desktop rendering.
+`TestQRScanOrder` and `TestSettingsLogin` use Engine's management API and a
+real plugin child process in a fresh profile. The synthetic account service
+routes long polls through Go's HTTP transport to a loopback TLS server.
+Every challenge has its own identifier. The fixture rejects a second poll
+or a request for a different challenge.
 
-Run the following from the repository root to include real deadline expiry.
-Allow about two minutes. Keep only the revision and safe test output.
+- `TestQRScanOrder` checks the first display, both orders of approval and
+  **Continue**, duplicate receipts, HTTP/2, a delayed connection, blocked
+  and failed HTTP/1.1 writes, cancellation and restart with an uncommitted
+  approval.
+- `TestSettingsLogin` checks single-use reveal, absence of a QR file, refresh,
+  stale submission, rejection, a late certificate after replacement, failed
+  private storage, retry and authenticated connection.
+- `TestHyperOS` also restarts the process with a committed identity.
+
+For a quick check, run the two settings cases without the long waits.
 
 ```sh
-mkdir -p .artifacts
-git rev-parse HEAD > .artifacts/revision
-XIAOMI_E2E_EXPIRY=1 go test -race -count=1 -v -run '^TestSettingsLogin$' ./e2e/process > .artifacts/settings.log 2>&1
+go test -race -count=1 -v -run '^(TestQRScanOrder|TestSettingsLogin)$' ./e2e/process
 ```
+
+For a complete run, use the following commands from a clean checkout.
+They add the 11-second observation without **Continue** and the real
+two-minute expiry. Use a fresh output directory for each run.
+
+```sh
+set -eu
+mkdir -p .artifacts
+out=$(mktemp -d .artifacts/settings.XXXXXX)
+git rev-parse HEAD > "$out/revision"
+go version > "$out/toolchain"
+XIAOMI_E2E_EXPIRY=1 sh scripts/verify.sh > "$out/verification.log" 2>&1
+cat "$out/verification.log"
+```
+
+The start-to-reveal measurement includes Engine polling and excludes Desktop
+rendering. The fixture models a missing poll at scan time as a rejection.
+It cannot establish the meaning of Xiaomi error 70036 or verify live service
+timing. Retain only the revision, toolchain and safe test output.
 
 For live acceptance, use an authorized test account and a dedicated profile.
 Follow the Desktop setup steps. Verify refresh, close, expiry and retry before
