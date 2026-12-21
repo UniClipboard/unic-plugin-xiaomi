@@ -21,7 +21,11 @@ daemon. Other firmware and platforms may behave differently. Run the
 1. Upgrade both UniClipboard Desktop and the service to 2.7.0 or later
    before installing the plugin. On earlier hosts, keep plugin 0.1.29
    (revision `f221a4b82`). The installer does not enforce the minimum version.
-   Build a reviewed revision with Go 1.27.4 or later.
+   Install the community plugin by `mkdir700` from the UniClipboard marketplace.
+   To build from source with Go 1.27.4 or later, check the `unic.xiaomi` entry
+   in the [marketplace registry](https://github.com/UniClipboard/unic-plugins/blob/main/registry.json).
+   Verify the repository below and replace `REVISION` with the full commit
+   from the entry's `ref` field.
 
    ```sh
    unic plugin install https://github.com/mkdir700/unic-plugin-xiaomi --ref REVISION --build
