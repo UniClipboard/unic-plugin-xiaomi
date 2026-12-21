@@ -63,7 +63,10 @@ not change the local sign-in state or authorize a clipboard read.
 ## Settings enrollment
 
 The plugin pins UniClipboard at `1f2670cbe7c56ceefe96b08a047a15809959628a`.
-The manifest and SDK declare the same instance-scoped `login` operation.
+The manifest and SDK declare `login` and `relogin` on each instance. Startup
+checks local state before answering the first management request. Only a
+missing identity enables `login`. A saved or invalid identity enables only
+`relogin`. The host retains private data on uninstall.
 Engine owns request deduplication, single-use reveal, revision checks and expiry.
 The signed-out worker makes no account requests until a login starts.
 
@@ -84,6 +87,23 @@ exchanging credentials, requesting certificates or saving an identity.
 **Continue** only acknowledges the display. The plugin verifies the identity
 and checks channel access before committing it.
 
-One worker serializes enrollment and Mesh sessions. Cancellation and replacement
-invalidate the attempt under the same lock as the atomic private file commit.
-Closing the dialog cannot undo a completed remote action.
+A single enrollment worker serves both operations. The existing Mesh session
+continues to sync while a replacement awaits approval. It owns `status.txt`
+during that time. The dialog reports progress for the pending sign-in.
+
+Once the candidate passes verification and channel authorization, the worker
+stops and joins the old session so a late peer pin cannot overwrite the new
+identity. The worker asks the host for channel access again. Under the lock
+shared with cancellation and refresh, it checks the response, attempt
+ownership and deadline before starting the atomic save. A failed check or
+save restarts the previous session.
+
+The host grants access at the time of its response. Later policy changes
+affect sync independently of the local save. Once the worker admits the
+save, expiry and cancellation cannot abort it. On restart the plugin loads
+the last committed identity. Closing the dialog cannot undo a completed
+remote action.
+
+Submissions retain their original session through payload reads. A session
+change fails pending work and discards its image offer. A successful identity
+change clears the echo history before connecting to the next phone.

@@ -7,7 +7,10 @@ go vet ./...
 python3 - <<'PY'
 import pathlib, tomllib
 spec = tomllib.loads(pathlib.Path('spec.toml').read_text())
-assert spec['management'] == [{'id': 'login', 'label': '小米手机扫码登录'}]
+assert spec['management'] == [
+    {'id': 'login', 'label': '小米手机扫码登录'},
+    {'id': 'relogin', 'label': '重新扫码登录'},
+]
 assert 'settings_schema' not in spec and 'settings_sha256' not in spec
 assert spec['capabilities'] == ['sync_backend', 'original_receive:image/jpeg', 'original_send:image/jpeg'] and spec['external_channels']
 assert spec["image_files_as_images"] is True

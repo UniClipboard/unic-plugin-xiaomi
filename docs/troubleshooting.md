@@ -3,18 +3,21 @@
 - Missing sign-in button. Check that Desktop and the service both run
   UniClipboard 2.7.0 or later. Enable the plugin and
   apply any pending restart.
-- Sign-in unavailable. Check for an existing identity. Sign-in uses the
-  native dialog only. No QR file is created.
+- Signed in before uninstalling. UniClipboard keeps the identity. Starting
+  with plugin 0.1.32, choose **重新扫码登录** to replace it. For a new profile,
+  choose **小米手机扫码登录**. Desktop builds that list all declared operations
+  may show both. The plugin accepts only the action for the current state.
   For a failed or expired attempt, open sign-in again. Keep the code private.
 - Scan rejected before **Continue**. The released v0.1.30 plugin waits for
   **Continue** to start polling. In a build from this revision, a slow connection
   can delay the code. Scan the current code, approve on the phone and select
   **Continue** if shown. If the attempt fails, refresh and scan the new code.
   A report of 70036 alone cannot identify the cause.
-- Invalid identity. Stop the plugin before inspecting permissions. A corrupt
-  or expired certificate stops the worker. To enroll again, secure the old
-  private state outside the instance directory and start with no identity file.
-  Removing local state does not revoke a cloud credential.
+- Invalid identity. A corrupt or expired certificate prevents a connection.
+  Choose **重新扫码登录** to recover. The plugin leaves the existing file in
+  place until the new identity passes verification and the save succeeds.
+  Check directory permissions if the save fails. Replacing local state does
+  not revoke a cloud credential.
 - Missing connection. Check global sync, text policy, the HyperOS channel,
   local UDP multicast and client isolation. Discovery requires a private or
   link-local IPv4 address. Multiple matching device IDs block first selection.
@@ -29,6 +32,8 @@
 Read `status.txt` in the plugin data directory after scanning. Desktop
 reports enrollment completion separately from the Mesh connection.
 The file records the last transition, so check that the plugin is running.
+During re-enrollment it follows the existing connection. Use the dialog for
+the pending sign-in result.
 It contains local stage and reason codes only, including HTTP status numbers.
 
 - `signed_out` means the plugin is waiting for a settings action.

@@ -36,22 +36,22 @@ type job struct {
 }
 
 type Plugin struct {
-	Discover func(context.Context, *mesh.Identity) (mesh.Phone, error)
-	recv     receiver
-	authMu   sync.Mutex
-	active   *attempt
-	lifetime context.Context
-	requests chan *attempt
-	canLogin bool
+	Discover  func(context.Context, *mesh.Identity) (mesh.Phone, error)
+	recv      receiver
+	authMu    sync.Mutex
+	active    *attempt
+	lifetime  context.Context
+	requests  chan *attempt
+	operation string
 
 	cancel  context.CancelFunc
 	done    chan struct{}
 	mu      sync.Mutex
-	ready   bool
+	session context.Context
 	pending *job
-	closed  bool
-	recent  [32]fingerprint
-	cursor  int
+
+	recent [32]fingerprint
+	cursor int
 }
 
 type fingerprint struct {
@@ -65,7 +65,10 @@ func New() *Plugin { return &Plugin{Discover: mesh.Discover} }
 func (*Plugin) Spec() plugin.Spec {
 	return plugin.Spec{
 		ID: ID, Version: Version, APIVersion: 1,
-		Management:    []plugin.ManagementOperation{{ID: "login", Label: "小米手机扫码登录"}},
+		Management: []plugin.ManagementOperation{
+			{ID: "login", Label: "小米手机扫码登录"},
+			{ID: "relogin", Label: "重新扫码登录"},
+		},
 		Capabilities:  []string{plugin.CapSyncBackend, plugin.CapOriginalReceive + "image/jpeg", plugin.CapOriginalSend + "image/jpeg"},
 		TransportKind: plugin.TransportObjectStore, ExternalChannels: true,
 	}
@@ -89,7 +92,18 @@ func (p *Plugin) Start(context.Context) error {
 	p.lifetime = ctx
 	p.requests = make(chan *attempt, 1)
 	p.done = make(chan struct{})
-	go func() { defer close(p.done); defer p.finish(); p.run(ctx) }()
+	// Desktop can request available operations as soon as Start returns.
+	var status mesh.Status
+	status.Set("identity_restore")
+	identity, err := mesh.Restore()
+	p.operation = "relogin"
+	if errors.Is(err, os.ErrNotExist) {
+		p.operation = "login"
+		status.Set("signed_out")
+	} else if err != nil {
+		status.Set("failed identity_restore invalid_or_unreadable")
+	}
+	go p.run(ctx, identity, &status)
 	return nil
 }
 
@@ -103,17 +117,6 @@ func (p *Plugin) Close(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-func (p *Plugin) finish() {
-	p.mu.Lock()
-	p.closed = true
-	j := p.pending
-	p.pending = nil
-	p.mu.Unlock()
-	if j != nil {
-		j.host.Report(j.target, plugin.SyncFailed, nil)
 	}
 }
 
@@ -166,6 +169,11 @@ func (p *Plugin) Submit(ctx context.Context, v plugin.SyncView, h plugin.SyncHos
 	if len(v.Targets) == 0 {
 		return false, nil
 	}
+	// Opening a payload can span an identity change. Never queue it for
+	// a different session, even when the host channel ID stays the same.
+	p.mu.Lock()
+	session := p.session
+	p.mu.Unlock()
 	b, kind, e := payload(ctx, v)
 	if e != nil || b == nil {
 		return false, e
@@ -189,7 +197,7 @@ func (p *Plugin) Submit(ctx context.Context, v plugin.SyncView, h plugin.SyncHos
 		return true, nil
 	}
 	p.mu.Lock()
-	if p.closed || !p.ready || ctx.Err() != nil {
+	if session == nil || session != p.session || session.Err() != nil || ctx.Err() != nil {
 		p.mu.Unlock()
 		h.Report(id, plugin.SyncFailed, nil)
 		return true, nil
@@ -211,23 +219,57 @@ func (p *Plugin) take() *job {
 	return j
 }
 
-func (p *Plugin) run(ctx context.Context) {
-	var status mesh.Status
-	status.Set("identity_restore")
-	i, e := mesh.Restore()
-	if errors.Is(e, os.ErrNotExist) {
-		status.Set("signed_out")
-		i = p.awaitLogin(ctx, &status)
-		if i == nil {
+func (p *Plugin) run(ctx context.Context, current *mesh.Identity, status *mesh.Status) {
+	defer close(p.done)
+	for ctx.Err() == nil {
+		var stop func()
+		progress := status
+		if current != nil {
+			stop = p.startSession(ctx, current, status)
+			// The active connection owns status.txt while the dialog is open.
+			progress = nil
+		}
+		a, next := p.awaitLogin(ctx, progress)
+		if stop != nil {
+			// The old handshake can persist a peer pin. Join it before any save.
+			stop()
+		}
+		if a == nil {
 			return
 		}
-	} else if e != nil {
-		status.Set("failed identity_restore invalid_or_unreadable")
-		return
+		if p.commitLogin(a, next, status) {
+			current = next
+			clear(p.recent[:])
+			p.cursor = 0
+		}
 	}
+}
+
+func (p *Plugin) startSession(parent context.Context, i *mesh.Identity, status *mesh.Status) func() {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
 	p.mu.Lock()
-	p.ready = true
+	p.session = ctx
 	p.mu.Unlock()
+	go func() {
+		defer close(done)
+		p.syncPhone(ctx, i, status)
+	}()
+	return func() {
+		cancel()
+		<-done
+		p.mu.Lock()
+		p.session = nil
+		j := p.pending
+		p.pending = nil
+		p.mu.Unlock()
+		if j != nil {
+			j.host.Report(j.target, plugin.SyncFailed, nil)
+		}
+	}
+}
+
+func (p *Plugin) syncPhone(ctx context.Context, i *mesh.Identity, status *mesh.Status) {
 	defer status.Set("stopped")
 	delay := time.Second
 	for ctx.Err() == nil {
@@ -244,7 +286,7 @@ func (p *Plugin) run(ctx context.Context) {
 				if err == nil {
 					delay = time.Second
 					status.Set("connected")
-					p.exchange(ctx, id, session, i, &status)
+					p.exchange(ctx, id, session, i, status)
 					status.Set("disconnected")
 					session.Close()
 				} else {
@@ -313,7 +355,7 @@ func (p *Plugin) exchange(ctx context.Context, id string, s *mesh.Session, i *me
 			allowed := func() bool {
 				p.mu.Lock()
 				defer p.mu.Unlock()
-				return !p.closed && p.pending == nil && ctx.Err() == nil
+				return p.pending == nil && ctx.Err() == nil
 			}
 			if err := s.Accept(ctx, i, allowed, status); err != nil {
 				status.Fail(err)

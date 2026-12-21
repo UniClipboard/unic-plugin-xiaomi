@@ -100,6 +100,10 @@ func newSimulator() *simulator {
 	s := &simulator{restored: e == nil}
 	if e == nil {
 		s.key = must(x509.ParseECPrivateKey(data))
+		// Give every challenge its own markers across process restarts.
+		for marked("poll-" + strconv.Itoa(s.challenges+1)) {
+			s.challenges++
+		}
 	} else {
 		s.key = must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 		check(os.WriteFile(file, must(x509.MarshalECPrivateKey(s.key)), 0600) == nil)
@@ -140,7 +144,7 @@ func (s *simulator) issue(subject pkix.Name, pub any) []byte {
 func cert(b []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b}) }
 
 func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
-	check(!s.restored)
+	check(!s.restored || marked("resume-login"))
 	failure := os.Getenv("SIM_FAILURE")
 	var data string
 	h := http.Header{}
@@ -183,10 +187,10 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 			block, _ := pem.Decode([]byte(v.CSR))
 			csr := must(x509.ParseCertificateRequest(block.Bytes))
 			check(csr.CheckSignature() == nil)
-			if failure == "cert" {
+			if failure == "cert" || marked("bad-cert-"+strconv.Itoa(s.challenges)) {
 				csr.Subject.CommonName = "never-emit-this"
 			}
-			if failure == "settings" && marked("delay-cert-"+strconv.Itoa(s.challenges)) {
+			if marked("delay-cert-" + strconv.Itoa(s.challenges)) {
 				mark("pending")
 				<-r.Context().Done()
 				// Deliver a valid old certificate only after a new run starts.
@@ -341,6 +345,14 @@ func (s *simulator) phone(ctx context.Context, c *net.UDPConn, index int) {
 	check(replySync[0] == 0 && replySync[1:].Value(1) == 2 && replySync[1:].Get(6).Get(3).Get(15) != nil)
 	if s.restored {
 		mark("restored")
+	} else if os.Getenv("SIM_FAILURE") == "relogin" && index <= 3 {
+		// The live transport must use the same certificate as the saved identity.
+		stored := must(mesh.Restore())
+		check(bytes.Equal(stored.Leaf, cert(leafCert.Raw)))
+		mark("link-" + strconv.Itoa(index))
+		b := read(41)
+		check(b[0] == 7 && b[1] == 1 && string(mesh.Plain(open(b[2:]))) == "synthetic link check")
+		mark("sent-" + strconv.Itoa(index))
 	} else if index > 2 {
 		mark("reconnected")
 	} else {

@@ -184,6 +184,7 @@ func runHyperOS(t *testing.T, mode string) {
 	await(t, dir, "loaded")
 	await(t, dir, "rediscovered")
 	await(t, dir, "restored")
+	settingsDriver(t, ctx, eng, dir, "relogin")
 	if _, e = eng.SetChannelEnabled(ctx, api.SetChannelEnabledRequest{ID: ch.ID, ExpectedRevision: ch.Revision, Enabled: false}); e != nil {
 		t.Fatal(e)
 	}
@@ -260,25 +261,63 @@ type loginDriver struct {
 	eng               *engine.Engine
 	cmd               api.ManagementCommand
 	dir, identity, id string
+	operation         string
+	saved             [sha256.Size]byte
 	attempt           int
 	started           time.Time
 }
 
 func newLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string) *loginDriver {
 	t.Helper()
+	return settingsDriver(t, ctx, eng, dir, "login")
+}
+
+func settingsDriver(t *testing.T, ctx context.Context, eng *engine.Engine, dir, operation string) *loginDriver {
+	t.Helper()
 	d := &loginDriver{t: t, ctx: ctx, eng: eng, dir: dir, identity: filepath.Join(dir, "plugin-data", xiaomi.ID, "identity.json"),
 		cmd: api.ManagementCommand{Instance: xiaomi.ID, Authorization: rand.Text() + rand.Text(), Profile: "instance-display-wait-v1"}}
-	// Start returns before the worker checks for a saved identity.
-	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
-		desc := d.call("describe")
-		if len(desc.Available) == 1 && desc.Available[0] == "login" {
-			d.cmd.Subject = desc.Subject
-			return d
-		}
-		time.Sleep(20 * time.Millisecond)
+	d.selectOperation(operation)
+	return d
+}
+
+// Desktop describes the instance once on entry and again after an operation.
+func (d *loginDriver) selectOperation(operation string) {
+	d.t.Helper()
+	d.cmd.ManagementRequest = plugin.ManagementRequest{}
+	desc := d.call("describe")
+	if len(desc.Available) != 1 || desc.Available[0] != operation {
+		d.t.Fatalf("expected only %s in plugin settings, got %v", operation, desc.Available)
 	}
-	t.Fatal("login missing")
-	return nil
+	d.cmd.Subject = desc.Subject
+	d.operation = operation
+	if operation == "relogin" {
+		d.saved = d.identityDigest()
+		stale := d.cmd
+		stale.Method, stale.Operation, stale.Request = "start", "login", rand.Text()
+		if result, err := d.eng.ManagePlugin(d.ctx, stale); err != nil || result.Status != "interrupted" {
+			d.t.Fatal("Engine did not interrupt an unavailable first-login action")
+		}
+	}
+}
+
+// A peer pin writes the identity a second time. The OS can reuse the
+// original inode, so compare the synthetic file contents without logging them.
+func (d *loginDriver) identityDigest() [sha256.Size]byte {
+	d.t.Helper()
+	b, err := os.ReadFile(d.identity)
+	if err != nil {
+		d.t.Fatal("saved identity missing")
+	}
+	return sha256.Sum256(b)
+}
+
+func (d *loginDriver) unchanged() {
+	d.t.Helper()
+	if d.operation == "login" {
+		absent(d.t, d.identity)
+	} else if d.saved != d.identityDigest() {
+		d.t.Fatal("saved identity changed before completion")
+	}
 }
 
 func (d *loginDriver) call(method string) api.ManagementSnapshot {
@@ -319,13 +358,13 @@ func absent(t *testing.T, path string) {
 
 func (d *loginDriver) start(events ...string) {
 	d.t.Helper()
-	absent(d.t, d.identity)
+	d.unchanged()
 	d.attempt++
 	d.id = strconv.Itoa(d.attempt)
 	for _, event := range events {
 		d.signal(event)
 	}
-	d.cmd.ManagementRequest = plugin.ManagementRequest{Operation: "login"}
+	d.cmd.ManagementRequest = plugin.ManagementRequest{Operation: d.operation}
 	d.started = time.Now()
 	d.cmd.Run = d.call("start").Run
 }
@@ -356,7 +395,7 @@ func (d *loginDriver) cancel() {
 	if d.call("cancel").Status != "cancelled" {
 		d.t.Fatal("cancel")
 	}
-	absent(d.t, d.identity)
+	d.unchanged()
 }
 
 func exerciseLogin(t *testing.T, ctx context.Context, eng *engine.Engine, dir string) {
@@ -556,7 +595,154 @@ func TestSettingsLogin(t *testing.T) {
 		t.Fatal("private identity missing")
 	}
 	awaitStatus(t, dir, "connected")
-	if len(d.call("describe").Available) != 0 {
-		t.Fatal("unexpected replacement login")
+	d.selectOperation("relogin")
+}
+
+// Keep the authenticated KCP link during a replacement. The phone checks
+// that both sessions receive the same publication despite echo suppression.
+func TestSettingsRelogin(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	eng := startWithFailure(t, ctx, dir, "relogin")
+	ch, err := eng.AddChannel(ctx, api.AddChannelRequest{BackendID: xiaomi.ID, RemoteContext: []byte("local:HyperOS"), ReportedName: "HyperOS"})
+	if err != nil {
+		t.Fatal(err)
 	}
+	d := newLogin(t, ctx, eng, dir)
+	d.start()
+	d.reveal()
+	d.signal("phone")
+	d.call("submit")
+	if d.wait().Status != "succeeded" {
+		t.Fatal("initial sign-in failed")
+	}
+	await(t, dir, "link-2")
+	d.selectOperation("relogin")
+	d.start()
+	d.reveal()
+	d.signal("phone")
+	await(t, dir, "received-"+d.id)
+	commitText(t, ctx, eng, "old-link", "synthetic link check")
+	await(t, dir, "sent-2")
+	d.unchanged()
+	d.cancel()
+	t.Log("previous phone still received the publication during replacement")
+	d.start("deny")
+	d.reveal()
+	d.call("submit")
+	d.signal("phone")
+	if d.wait().Status != "failed" {
+		t.Fatal("denied replacement")
+	}
+	d.unchanged()
+	d.start("delay-cert")
+	d.reveal()
+	d.signal("phone")
+	d.call("submit")
+	await(t, dir, "pending")
+	stale := d.cmd
+	d.cancel()
+	d.start("bad-cert")
+	d.signal("release-cert")
+	await(t, dir, "late")
+	d.reveal()
+	stale.Request = rand.Text()
+	if _, err := eng.ManagePlugin(ctx, stale); err == nil {
+		t.Fatal("accepted old receipt")
+	}
+	d.signal("phone")
+	d.call("submit")
+	if d.wait().Status != "failed" {
+		t.Fatal("accepted invalid certificate")
+	}
+	d.unchanged()
+	d.start()
+	d.reveal()
+	ch, err = eng.SetChannelEnabled(ctx, api.SetChannelEnabledRequest{ID: ch.ID, ExpectedRevision: ch.Revision, Enabled: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.signal("phone")
+	d.call("submit")
+	if d.wait().Status != "failed" {
+		t.Fatal("replaced identity without channel access")
+	}
+	d.unchanged()
+	if _, err = eng.SetChannelEnabled(ctx, api.SetChannelEnabledRequest{ID: ch.ID, ExpectedRevision: ch.Revision, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	d.start()
+	d.reveal()
+	d.call("submit")
+	d.unchanged()
+	d.signal("phone")
+	if d.wait().Status != "succeeded" {
+		t.Fatal("valid replacement failed")
+	}
+	await(t, dir, "link-3")
+	if d.saved == d.identityDigest() {
+		t.Fatal("successful re-enrollment retained the previous identity")
+	}
+	if file, err := os.Stat(d.identity); err != nil || file.Mode().Perm()&0077 != 0 {
+		t.Fatal("replacement identity must be private")
+	}
+	commitText(t, ctx, eng, "new-link", "synthetic link check")
+	await(t, dir, "sent-3")
+	d.selectOperation("relogin")
+	t.Log("new identity connected and accepted the publication")
+	if os.Getenv("XIAOMI_E2E_EXPIRY") == "1" {
+		d.start()
+		d.reveal()
+		time.Sleep(time.Until(time.UnixMilli(d.call("read").Expires)) + 200*time.Millisecond)
+		if d.call("read").Status != "interrupted" {
+			t.Fatal("replacement did not expire")
+		}
+		d.unchanged()
+		t.Log("expiry retained the previous identity")
+	}
+	d.start()
+	d.reveal()
+	d.signal("phone")
+	if err := eng.Close(ctx); err != nil {
+		t.Fatal("shutdown during replacement")
+	}
+	d.unchanged()
+	restarted := startWithFailure(t, ctx, dir, "relogin")
+	fresh := settingsDriver(t, ctx, restarted, dir, "relogin")
+	if fresh.cmd.Subject == d.cmd.Subject {
+		t.Fatal("reused subject after restart")
+	}
+	d.cmd.Method, d.cmd.Request = "submit", rand.Text()
+	if _, err := restarted.ManagePlugin(ctx, d.cmd); err == nil {
+		t.Fatal("accepted pre-restart receipt")
+	}
+	await(t, dir, "restored")
+	d.unchanged()
+	fresh.attempt = d.attempt
+	if err := os.WriteFile(filepath.Join(dir, "resume-login"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fresh.start()
+	fresh.reveal()
+	fresh.cancel()
+	d.unchanged()
+	t.Log("restart retained the last completed identity and offered a fresh code")
+}
+
+func TestUnusableIdentity(t *testing.T) {
+	dir := must(filepath.EvalSymlinks(t.TempDir()))
+	private := filepath.Join(dir, "plugin-data", xiaomi.ID)
+	if err := os.MkdirAll(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(private, "identity.json"), []byte("synthetic-invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	eng := startWithFailure(t, t.Context(), dir, "settings")
+	d := settingsDriver(t, t.Context(), eng, dir, "relogin")
+	awaitStatus(t, dir, "failed identity_restore invalid_or_unreadable")
+	d.start()
+	d.reveal()
+	d.cancel()
 }
