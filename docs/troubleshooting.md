@@ -6,6 +6,11 @@
 - Sign-in unavailable. Check for an existing identity. Sign-in uses the
   native dialog only. No QR file is created.
   For a failed or expired attempt, open sign-in again. Keep the code private.
+- Scan rejected before **Continue**. The released v0.1.30 plugin waits for
+  **Continue** to start polling. In a build from this revision, a slow connection
+  can delay the code. Scan the current code, approve on the phone and select
+  **Continue** if shown. If the attempt fails, refresh and scan the new code.
+  A report of 70036 alone cannot identify the cause.
 - Invalid identity. Stop the plugin before inspecting permissions. A corrupt
   or expired certificate stops the worker. To enroll again, secure the old
   private state outside the instance directory and start with no identity file.
@@ -27,7 +32,10 @@ The file records the last transition, so check that the plugin is running.
 It contains local stage and reason codes only, including HTTP status numbers.
 
 - `signed_out` means the plugin is waiting for a settings action.
-- `waiting_for_scan` means a challenge is ready.
+- `waiting_for_scan` covers connection setup and the pending long poll.
+  Wait for the dialog to display the code.
+- `qr_confirm` covers the phone response. If you approved on the phone and
+  Desktop still shows **Continue**, select it to finish signing in.
 - `failed channel unavailable` means the host did not authorize the channel.
 - `failed <stage> <reason>` identifies the last failure. A phone approval
   still requires service login, token exchange, certificate issuance,

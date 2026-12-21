@@ -86,21 +86,13 @@ func (p *Plugin) awaitLogin(ctx context.Context, status *mesh.Status) *mesh.Iden
 		if a.ctx.Err() != nil {
 			continue
 		}
-		i, err := mesh.Enroll(a.ctx, status, func(qr string) error {
-			if len(qr) > 2048 {
-				return plugin.ErrInvalidArgument
-			}
+		i, err := mesh.Enroll(a.ctx, status, func(qr string) {
 			p.authMu.Lock()
-			if a.ctx.Err() == nil {
+			defer p.authMu.Unlock()
+			if p.active == a && a.ctx.Err() == nil {
 				a.result = plugin.ManagementResult{Status: "running", Kind: "display", Step: "scan", QR: qr, Text: "请使用小米手机扫码，并在手机上确认登录。"}
 			}
-			p.authMu.Unlock()
-			select {
-			case <-a.ctx.Done():
-			case <-a.ack:
-			}
-			return a.ctx.Err()
-		})
+		}, a.ack)
 		if err == nil && p.channel(a.ctx, "") == "" {
 			status.Set("failed channel unavailable")
 			err = plugin.ErrInvalidArgument

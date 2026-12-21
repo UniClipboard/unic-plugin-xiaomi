@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,11 +64,11 @@ func mark(name string) {
 }
 
 type simulator struct {
-	ca       *x509.Certificate
-	key      *ecdsa.PrivateKey
-	polls    int
-	count    int
-	restored bool
+	ca         *x509.Certificate
+	key        *ecdsa.PrivateKey
+	challenges int
+	count      int
+	restored   bool
 }
 
 // Go emits v3 certificates. Encode a synthetic v1 issuer without extensions.
@@ -148,21 +149,20 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Cookie") == "" {
 			data = `{"callback":"https://sts-idm.api.io.mi.com/sts","qs":"fixture"}`
 		} else {
+			mark("exchange-" + strconv.Itoa(s.challenges))
 			data = `{"location":"https://sts-idm.api.io.mi.com/sts","nonce":123,"ssecurity":"` + enc.EncodeToString(secret) + `"}`
 		}
 	case "/longPolling/loginUrl":
-		data = `{"code":0,"loginUrl":"https://account.xiaomi.com/synthetic","lp":"https://c3.lp.account.xiaomi.com/poll"}`
+		s.challenges++
+		id := strconv.Itoa(s.challenges)
+		data = `{"code":0,"loginUrl":"https://account.xiaomi.com/synthetic/` + id + `","lp":"https://c3.lp.account.xiaomi.com/poll?session=` + id + `"}`
 	case "/poll":
 		_, err := os.Stat("login.png")
 		check(os.IsNotExist(err))
-		s.polls++
-		if failure == "settings" && s.polls == 1 {
-			failure = "poll"
-		}
-		data = `{"code":0,"userId":"123","cUserId":"fixture","passToken":"synthetic"}`
-		if failure == "poll" {
-			data = `{"code":1,"description":"never-emit-this"}`
-		}
+		id := strconv.Itoa(s.challenges)
+		check(r.URL.Query().Get("session") == id && !marked("poll-"+id))
+		mark("poll-" + id)
+		return poll(r, id, failure)
 	case "/sts":
 		if failure == "token" {
 			break
@@ -186,10 +186,13 @@ func (s *simulator) RoundTrip(r *http.Request) (*http.Response, error) {
 			if failure == "cert" {
 				csr.Subject.CommonName = "never-emit-this"
 			}
-			if failure == "settings" && s.polls == 2 {
+			if failure == "settings" && marked("delay-cert-"+strconv.Itoa(s.challenges)) {
 				mark("pending")
 				<-r.Context().Done()
-				// Deliver a valid response after cancellation.
+				// Deliver a valid old certificate only after a new run starts.
+				lateCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				check(waitMarker(lateCtx, "release-cert-"+strconv.Itoa(s.challenges+1)))
 				mark("late")
 			}
 			if failure == "save" {
