@@ -41,9 +41,12 @@ daemon. Other firmware and platforms may behave differently. Run the
    Desktop reports the result.
    Use **Refresh** to replace the challenge or **Close** to cancel. Each attempt
    lasts up to two minutes. After failure or expiry, start sign-in again.
-   The existing connection can keep syncing while you scan. Cancellation,
-   expiry and failure preserve the previous identity. A successful replacement
-   starts a new phone connection. Never copy or capture a real code.
+   The existing connection can keep syncing while you scan. The plugin checks
+   channel access, cancellation and expiry before it starts saving. If a check
+   or the save fails, you keep the previous identity. Once saving starts,
+   closing the dialog, a timeout or a channel change cannot undo the save.
+   A successful replacement starts a new phone connection. Never copy or
+   capture a real code.
 5. Completion means the plugin verified and saved the identity. Discovery
    starts automatically. Check [connection status](docs/troubleshooting.md#sign-in-and-connection-status)
    separately. Protect `plugin-data/unic.xiaomi/identity.json` as a credential.

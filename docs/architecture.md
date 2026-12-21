@@ -93,11 +93,16 @@ during that time. The dialog reports progress for the pending sign-in.
 
 Once the candidate passes verification and channel authorization, the worker
 stops and joins the old session so a late peer pin cannot overwrite the new
-identity. It rechecks channel access and attempt ownership. Cancellation
-and refresh share a lock with the atomic file replacement. A failed save
-restarts the previous session. An interrupted attempt leaves the last
-committed identity available on restart. Closing the dialog cannot undo
-a completed remote action.
+identity. The worker asks the host for channel access again. Under the lock
+shared with cancellation and refresh, it checks the response, attempt
+ownership and deadline before starting the atomic save. A failed check or
+save restarts the previous session.
+
+The host grants access at the time of its response. Later policy changes
+affect sync independently of the local save. Once the worker admits the
+save, expiry and cancellation cannot abort it. On restart the plugin loads
+the last committed identity. Closing the dialog cannot undo a completed
+remote action.
 
 Submissions retain their original session through payload reads. A session
 change fails pending work and discards its image offer. A successful identity
