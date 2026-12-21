@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"time"
@@ -60,9 +61,6 @@ func poll(r *http.Request, id, failure string) (*http.Response, error) {
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		check(req.Method == http.MethodGet && req.URL.Query().Get("session") == id &&
 			(req.ProtoMajor == 2) == h2 && len(req.TransferEncoding) == 0 && must(io.Copy(io.Discard, req.Body)) == 0)
-		if h2 {
-			mark("written-" + id)
-		}
 		mark("received-" + id)
 		if !waitMarker(req.Context(), "phone-"+id) {
 			return
@@ -79,7 +77,21 @@ func poll(r *http.Request, id, failure string) (*http.Response, error) {
 	req := r.Clone(ctx)
 	req.URL.Host = srv.Listener.Addr().String()
 	tr := srv.Client().Transport.(*http.Transport)
-	if !h2 {
+	if h2 {
+		// Hold the client between HEADERS and END_STREAM. The server reads
+		// through EOF before reporting receipt, independently of this trace.
+		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteHeaders: func() {
+				mark("writing-" + id)
+				waitMarker(ctx, "release-"+id)
+			},
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err == nil {
+					mark("written-" + id)
+				}
+			},
+		}))
+	} else {
 		dialer := tls.Dialer{Config: tr.TLSClientConfig}
 		tr.DialTLSContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
 			if marked("hold-dial-" + id) {

@@ -384,11 +384,15 @@ func TestQRScanOrder(t *testing.T) {
 			}
 			d := newLogin(t, ctx, eng, dir)
 			switch order {
-			case "slow-connect", "slow-write", "failed-write", "cancel-write":
-				if order == "slow-connect" {
+			case "slow-connect", "slow-write", "failed-write", "cancel-write", "http2":
+				switch order {
+				case "slow-connect":
 					d.start("hold-dial")
 					await(t, dir, "dialing-1")
-				} else {
+				case "http2":
+					d.start("http2")
+					await(t, dir, "writing-1")
+				default:
 					d.start("hold")
 					await(t, dir, "writing-1")
 				}
@@ -399,6 +403,7 @@ func TestQRScanOrder(t *testing.T) {
 					time.Sleep(20 * time.Millisecond)
 				}
 				absent(t, filepath.Join(dir, "written-1"))
+				absent(t, filepath.Join(dir, "received-1"))
 				if order == "cancel-write" {
 					d.cancel()
 					await(t, dir, "stopped-1")
@@ -415,9 +420,6 @@ func TestQRScanOrder(t *testing.T) {
 					return
 				}
 				d.signal("release")
-			case "http2":
-				d.start("http2")
-				await(t, dir, "written-1")
 			default:
 				d.start()
 			}

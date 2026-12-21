@@ -32,9 +32,10 @@ Every challenge has its own identifier. The fixture rejects a second poll
 or a request for a different challenge.
 
 - `TestQRScanOrder` checks the first display, both orders of approval and
-  **Continue**, duplicate receipts, HTTP/2, a delayed connection, blocked
-  and failed HTTP/1.1 writes, cancellation and restart with an uncommitted
-  approval.
+  **Continue**, duplicate receipts, a delayed connection, a failed write,
+  cancellation and restart with an uncommitted approval. The host must stay
+  on the wait step during a blocked HTTP/1.1 write and while the HTTP/2
+  client pauses between HEADERS and END_STREAM.
 - `TestSettingsLogin` checks single-use reveal, absence of a QR file, refresh,
   stale submission, rejection, a late certificate after replacement, failed
   private storage, retry and authenticated connection.
