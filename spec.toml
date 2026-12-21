@@ -1,6 +1,6 @@
 manifest_version = 1
 id = "unic.xiaomi"
-version = "0.1.31"
+version = "0.1.32"
 icon = "devices"
 api_version = 1
 kind = "go"
@@ -24,47 +24,47 @@ summary = "仅与一台 HyperOS 手机同步短文本和 PNG 或 JPEG 图片。�
 [[artifacts]]
 goos = "darwin"
 goarch = "amd64"
-release = "v0.1.31"
+release = "v0.1.32"
 asset = "unic-plugin-xiaomi_darwin_amd64.tar.gz"
 executable = "unic-plugin-xiaomi"
-sha256 = "8d69064a7ef8932d285820e0b06767b885c143e928d7b17632b3dfbc695c3927"
+sha256 = "f7fae46dd75e54c7ba840bd89cb1e533841c17095fd6e1fc0cbdda4786287ffb"
 
 [[artifacts]]
 goos = "darwin"
 goarch = "arm64"
-release = "v0.1.31"
+release = "v0.1.32"
 asset = "unic-plugin-xiaomi_darwin_arm64.tar.gz"
 executable = "unic-plugin-xiaomi"
-sha256 = "48dd2ccb0ed8d554f68f7700540ae3cdaf1a7bad02e9bb012d84fdf5fc50d72b"
+sha256 = "bdb4e3c22d051d71d0820e161f2b2f9954f673b4a80abe218560f2efad63704e"
 
 [[artifacts]]
 goos = "linux"
 goarch = "amd64"
-release = "v0.1.31"
+release = "v0.1.32"
 asset = "unic-plugin-xiaomi_linux_amd64.tar.gz"
 executable = "unic-plugin-xiaomi"
-sha256 = "f15f12e0322d5e7ee828124adf24725b3c9c891d17784db9df4caeaaa873ee86"
+sha256 = "38819d86cc2dcfdf548b642f17e4f2d4871563ef0270e7c7278392113449d599"
 
 [[artifacts]]
 goos = "linux"
 goarch = "arm64"
-release = "v0.1.31"
+release = "v0.1.32"
 asset = "unic-plugin-xiaomi_linux_arm64.tar.gz"
 executable = "unic-plugin-xiaomi"
-sha256 = "9c874e462d13a8b70b806a0c3756d5f93252833a636c9eacd6e743a6a7b4a0dd"
+sha256 = "cf7bbfebe88bb409838c6d0d6d6630c3c68cecbac1bce2660a12c83c0d646e39"
 
 [[artifacts]]
 goos = "windows"
 goarch = "amd64"
-release = "v0.1.31"
+release = "v0.1.32"
 asset = "unic-plugin-xiaomi_windows_amd64.tar.gz"
 executable = "unic-plugin-xiaomi.exe"
-sha256 = "df5ba2f4ff3c5dbe56d9d0eb5fe8158c4275cdaa411b478064fc738330f09bef"
+sha256 = "f5bb532dde72e4e8ecaa8ec4d2730e6eb43981f99ae3a3d527ad48490e97cd6f"
 
 [[artifacts]]
 goos = "windows"
 goarch = "arm64"
-release = "v0.1.31"
+release = "v0.1.32"
 asset = "unic-plugin-xiaomi_windows_arm64.tar.gz"
 executable = "unic-plugin-xiaomi.exe"
-sha256 = "5d3f67deb01ab197cf883372b0f2b17698c3cf42698d1bf1d44a2b929e538034"
+sha256 = "c4c7e73895b155d10dafed6e4117149100b0b6c159e817c53decaa5439edf42f"
